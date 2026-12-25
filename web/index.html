@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="light">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -10,12 +10,14 @@
   </head>
   <body>
     <header>
-      <div class="brand">
-        <img src="/brand.svg" alt="" width="32" height="32" /><span>Flow Designer</span>
-      </div>
+      <img src="/brand.svg" alt="Flow Designer" width="28" height="28" />
+      <button id="project" data-action="projects" aria-haspopup="true"></button>
       <i></i>
-      <button id="project" data-action="projects"></button>
-      <span id="status" role="status">Loading…</span>
+      <button data-action="toggle" data-icon="panel-left" aria-controls="explorer" title="Toggle Explorer">
+        <span>Explorer</span>
+      </button>
+      <nav id="trail" aria-label="Current flow"></nav>
+      <span id="workspace-error" role="alert"></span>
       <div class="spacer"></div>
       <button class="icon" data-action="undo" data-icon="undo-2" title="Undo (Ctrl+Z)" disabled></button>
       <button
@@ -26,14 +28,21 @@
         disabled
       ></button>
       <i></i>
-      <button class="border" data-action="import" data-icon="download" title="Import a project">
-        Import
-      </button>
-      <button class="primary" data-action="export" data-icon="upload" title="Export project">Export</button>
+      <button class="icon" data-action="theme" aria-label="Dark mode" aria-pressed="false"></button>
       <input type="file" id="file" accept=".flow,.zip,application/zip" hidden />
     </header>
     <main>
-      <aside>
+      <aside id="explorer">
+        <div
+          class="divider"
+          id="explorer-divider"
+          role="separator"
+          tabindex="0"
+          aria-label="Resize Explorer"
+          aria-controls="explorer"
+          aria-orientation="vertical"
+          title="Drag to resize Explorer · Double-click to reset"
+        ></div>
         <div class="side-title">
           Explorer<button
             class="icon"
@@ -42,14 +51,11 @@
             title="Hide explorer"
           ></button>
         </div>
-        <label class="search"
+        <label class="search-box"
           ><span data-icon="search"></span
-          ><input
-            id="search"
-            type="search"
-            placeholder="Search flows and blocks"
-            aria-label="Search flows and blocks"
-          /><kbd>/</kbd></label
+          ><input id="search" type="search" placeholder="Search project" aria-label="Search project" /><kbd
+            >/</kbd
+          ></label
         >
         <div id="tree"></div>
         <div id="foot">
@@ -62,25 +68,32 @@
           <div id="world">
             <svg id="wires" width="1" height="1"></svg>
             <div id="labels"></div>
+            <div id="group-frame" aria-hidden="true" hidden></div>
             <div id="nodes"></div>
           </div>
           <div id="marquee" hidden></div>
         </div>
-        <div id="trail"></div>
+        <div id="context"></div>
+        <div id="read-path" hidden></div>
+        <div id="return" hidden></div>
+        <div id="preview" hidden></div>
+        <div id="status" class="sr" role="status"></div>
+        <div id="views">
+          <button data-action="path">Path</button><button data-action="canvas">Canvas</button>
+          <button class="icon" data-action="viewMenu" title="View options" data-icon="ellipsis"></button>
+        </div>
+        <button id="quick-checks" data-action="checks"></button>
         <div id="count"></div>
         <div id="tools" class="float">
           <button class="icon" data-action="select" data-icon="mouse-pointer-2" title="Select (V)"></button>
           <button class="icon" data-action="hand" data-icon="hand" title="Pan (H or hold Space)"></button>
-          <button
-            class="icon"
-            data-action="connect"
-            data-icon="move-up-right"
-            title="Draw arrow (C)"
-          ></button>
+          <button data-action="connect" data-icon="corner-down-right" title="Draw arrow (C)">
+            <span>Connect</span>
+          </button>
           <i></i>
-          <button data-action="add" data-icon="square-plus" title="Add block (B)">Block</button>
+          <button data-action="add" data-icon="square-plus" title="Add block (B)">Add block</button>
           <button data-action="insert" data-icon="layers" title="Insert a flow reference">
-            Flow<span data-icon="chevron-down"></span>
+            Use flow<span data-icon="chevron-down"></span>
           </button>
         </div>
         <div id="zoom" class="float">
@@ -88,16 +101,31 @@
           <button data-action="reset" title="Reset zoom to 100%">100%</button>
           <button class="icon" data-action="plus" data-icon="plus" title="Zoom in"></button>
           <i></i>
-          <button class="icon" data-icon="scan" data-action="fit" title="Fit to view (F)"></button>
+          <button data-icon="scan" data-action="fit" title="Fit to view (F)">Fit all</button>
+          <button data-action="read" title="Read selection" hidden>Read</button>
+          <button class="icon" data-action="viewMenu" title="View options" data-icon="ellipsis"></button>
         </div>
         <div id="map" class="float" title="Click to navigate"></div>
         <div id="selection" class="float" hidden></div>
         <div id="empty" hidden></div>
-        <div id="hint" hidden></div>
+        <div id="hint" role="status" hidden></div>
         <div id="toast" role="status" hidden></div>
+      </section>
+      <section id="inspector" aria-label="Properties" hidden inert>
+        <div
+          class="divider"
+          id="properties-divider"
+          role="separator"
+          tabindex="0"
+          aria-label="Resize Properties"
+          aria-controls="inspector"
+          aria-orientation="vertical"
+          title="Drag to resize Properties · Double-click to reset"
+        ></div>
+        <div id="properties-content"></div>
       </section>
     </main>
     <div id="menu" class="float" hidden></div>
-    <dialog></dialog>
+    <dialog aria-labelledby="dialog-title"></dialog>
   </body>
 </html>

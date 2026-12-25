@@ -1,7 +1,14 @@
+import { setupPanels } from './panels.js'
 import {
-  icons,
+  operationGroups,
+  operationKey,
+  operations,
   makeFlow,
-  makeArrow,
+  terminals,
+  firstArrow,
+  syncTerminals,
+  positionTerminals,
+  connectBlocks,
   uses,
   addBlock,
   removeBlocks,
@@ -20,6 +27,7 @@ import {
   W,
   H,
   locationStyle,
+  layoutCards,
   fit,
   cards,
   wires,
@@ -33,8 +41,8 @@ const canvas = $('#canvas'),
 for (const el of document.querySelectorAll('[data-icon]'))
   el.insertAdjacentHTML('afterbegin', icon(el.dataset.icon))
 const button = (action, symbol, label = '', title = label, arg = '') =>
-  `<button data-action="${action}" data-arg="${arg}" title="${esc(title)}" class="${label ? '' : 'icon'}">${icon(symbol)}${esc(label)}</button>`
-let workspace, project, flow, flows, view, report
+  `<button type="button" data-action="${action}" data-arg="${esc(arg)}" title="${esc(title)}" class="${label ? '' : 'icon'}">${icon(symbol)}${esc(label)}</button>`
+let workspace, project, flow, flows, view, report, scene, frame
 let mode = 'select',
   source = null,
   edge = null,
@@ -49,9 +57,9 @@ let dirty = false,
   saving,
   busy = false,
   toastTimer
-const blockById = (key) => flow.blocks.find((b) => b.id === key)
+const blockById = (key) => connections(flow).get(key)?.b
 const current = () => blockById(selected.values().next().value)
-const definition = (block) => (block.ref ? flows.get(block.ref) : block)
+const definition = (block) => (block.kind ? terminals[block.kind] : block.ref ? flows.get(block.ref) : block)
 const focusedArrow = () => flow.arrows.find((a) => a.id === edge)
 const historyLimit = 60
 
@@ -74,14 +82,45 @@ async function request(route, data) {
           body: file ? data : JSON.stringify(data),
         },
   )
-  if (!response.ok) throw Error((await response.json()).error)
-  return route === 'export' ? response.blob() : response.json()
+  if (!response.ok) throw Object.assign(Error((await response.json()).error), { status: response.status })
+  return ['export', 'recovery'].includes(route) ? response.blob() : response.json()
+}
+
+const themeButton = $('[data-action=theme]')
+function applyTheme(theme) {
+  const dark = theme === 'dark'
+  document.documentElement.dataset.theme = theme
+  themeButton.setAttribute('aria-pressed', String(dark))
+  themeButton.title = dark ? 'Switch to light mode' : 'Switch to dark mode'
+  themeButton.innerHTML = icon(dark ? 'sun' : 'moon', 18)
+}
+applyTheme(document.documentElement.dataset.theme)
+
+async function toggleTheme() {
+  const previous = document.documentElement.dataset.theme
+  const theme = previous === 'dark' ? 'light' : 'dark'
+  applyTheme(theme)
+  themeButton.disabled = true
+  try {
+    await request('theme', { theme })
+  } catch (error) {
+    applyTheme(previous)
+    toast('Could not save the theme. ' + error.message)
+  } finally {
+    themeButton.disabled = false
+  }
+}
+
+let panelSave = Promise.resolve()
+function savePanel(name, pixels) {
+  panelSave = panelSave
+    .then(() => request('panel', { name, pixels }))
+    .catch(() => toast('Could not save panel size. Drag the divider to retry.'))
 }
 
 const key = () => ({ id: workspace.id, revision: workspace.revision })
 function changed(delay = 0) {
   dirty = true
-  $('#status').textContent = 'Saving…'
   clearTimeout(timer)
   timer = setTimeout(() => flush().catch(() => {}), delay)
 }
@@ -98,21 +137,25 @@ async function flush() {
         workspace.revision = result.revision
       } catch (error) {
         dirty = true
-        $('#status').innerHTML = '<button data-action="retry">Save failed · Retry</button>'
+        $('#workspace-error').innerHTML =
+          (error.status === 409
+            ? '<span>Newer version saved in another tab.</span><button data-action="reload">Reload saved version</button>'
+            : '<button data-action="retry">Save failed · Retry</button>') +
+          '<button data-action="recover">Download draft</button>'
         toast(error.message)
         throw error
       }
     }
-    saved()
+    if ($('#workspace-error').firstChild) $('#workspace-error').replaceChildren()
   })().finally(() => (saving = null))
   return saving
 }
 
-function saved() {
-  $('#status').innerHTML = icon('cloud-check', 16) + 'Saved'
+export function hasUnsavedChanges() {
+  return dirty || Boolean(saving)
 }
 window.addEventListener('beforeunload', (e) => {
-  if (dirty || saving) {
+  if (hasUnsavedChanges()) {
     e.preventDefault()
     e.returnValue = true
   }
@@ -120,6 +163,14 @@ window.addEventListener('beforeunload', (e) => {
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) flush().catch(() => {})
 })
+
+function download(blob, suffix = '') {
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob)
+  a.download = project.name.replace(/[<>:"/\\|?*]/g, '_') + suffix + '.flow'
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 30000)
+}
 
 async function transfer(action, value) {
   if (busy) return
@@ -129,27 +180,42 @@ async function transfer(action, value) {
     await flush()
     const result = await request(action, action === 'workspace' ? undefined : (value ?? key()))
     if (action === 'export') {
-      const a = document.createElement('a')
-      a.href = URL.createObjectURL(result)
-      a.download = project.name.replace(/[<>:"/\\|?*]/g, '_') + '.flow'
-      a.click()
-      setTimeout(() => URL.revokeObjectURL(a.href), 30000)
+      download(result)
       return
     }
+    if (!workspace) {
+      frame = setupPanels(result.panels, savePanel)
+      // Read the frame only after the panel layout has handled a window resize.
+      const observer = new ResizeObserver(resizeView)
+      observer.observe($('main'))
+      observer.observe(canvas)
+      applyTheme(result.theme)
+    }
     workspace = result
+    previousView = null
     project = result.project
+    let upgraded = false
+    for (const f of project.flows) {
+      if (f.blocks.some((b) => b.kind === 'entry')) continue
+      const wasVisible = f.view && f.blocks.length && inFrame(f)
+      syncTerminals(f)
+      // Accommodate new endpoints only when the whole diagram was in view.
+      if (wasVisible && !inFrame(f)) f.view = null
+      upgraded = true
+    }
+    if (upgraded) changed()
     selected.clear()
     collapsed.clear()
     undo = []
     redo = []
     edge = null
     $('#search').value = ''
-    saved()
     render()
     if (action === 'import') toast('Imported as a new project')
   } catch (error) {
     toast(error.message)
-    if (!workspace) $('#status').innerHTML = '<button data-action="reload">Unable to open · Reload</button>'
+    if (!workspace)
+      $('#workspace-error').innerHTML = '<button data-action="reload">Unable to open · Reload</button>'
   } finally {
     busy = false
     $('main').inert = false
@@ -169,6 +235,7 @@ function snapshot() {
 function commit(edit) {
   snapshot()
   edit()
+  for (const f of project.flows) syncTerminals(f)
   // An edit reached through a cycle can invalidate an earlier breadcrumb.
   const parents = new Map(project.flows.map((f) => [f.id, f]))
   project.trail.forEach((step, i) => {
@@ -183,58 +250,214 @@ function history(from, to) {
   if (!from.length) return
   to.push(project)
   project = from.pop()
+  // Reading choices are independent of undoing an edit.
+  const prior = new Map(to.at(-1).flows.map((f) => [f.id, f]))
+  for (const f of project.flows) {
+    const previous = new Map(prior.get(f.id)?.blocks.map((b) => [b.id, b.expanded]))
+    for (const b of f.blocks) {
+      if (!previous.has(b.id)) continue
+      if (previous.get(b.id)) b.expanded = true
+      else delete b.expanded
+    }
+  }
   clearSelection()
   changed()
   render()
 }
 
-function tree() {
-  const search = $('#search').value.trim().toLowerCase()
-  const main = flows.get(project.main)
-  const group = (f) => {
-    const active = flow === f,
-      matched = f.name.toLowerCase().includes(search)
-    const blocks = f.blocks.filter((b) => {
-      const d = definition(b)
-      return !search || (d.name + ' ' + d.description).toLowerCase().includes(search)
-    })
-    if (!matched && !blocks.length && !f.description.toLowerCase().includes(search)) return ''
-    const expanded = search ? !!blocks.length : active ? !collapsed.has(f.id) : collapsed.has(f.id)
-    return `<div class="tree-row ${active ? 'active' : ''}">
-      <button data-action="expand" data-arg="${f.id}" title="${expanded ? 'Collapse' : 'Expand'}">${icon(expanded ? 'chevron-down' : 'chevron-right', 15)}</button>
-      <button data-action="visit" data-arg="${f.id}" title="${esc(f.name)}">${icon(f === main ? 'workflow' : 'layers', 17)}
-      <span>${esc(f.name)}</span>${f === main ? '' : `<small title="References">${report.counts.get(f.id) || 0}</small>`}</button>
-      <button data-action="flowMenu" data-arg="${f.id}" title="Flow options">${icon('ellipsis')}</button></div>
-      ${
-        expanded
-          ? `<div class="children">${blocks
-              .map(
-                (
-                  b,
-                ) => `<button data-action="locate" data-arg="${f.id}:${b.id}" class="${active && selected.has(b.id) ? 'highlight' : ''}" title="${esc(definition(b).name)}">
-        ${glyph(definition(b), 15)}<span>${esc(definition(b).name)}</span>${b.ref ? icon('arrow-up-right', 14) : ''}</button>`,
-              )
-              .join('')}</div>`
-          : ''
-      }`
+// Index connections per placement, not per shared definition.
+const indexes = new Map()
+function connections(f) {
+  if (!indexes.has(f)) {
+    const map = new Map(f.blocks.map((b) => [b.id, { b, incoming: [], outgoing: [] }]))
+    for (const a of f.arrows) {
+      map.get(a.source).outgoing.push(a)
+      map.get(a.target).incoming.push(a)
+    }
+    indexes.set(f, map)
   }
-  const root = group(main)
+  return indexes.get(f)
+}
+const stepCount = (f) => f.blocks.filter((b) => !b.kind).length
+const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's')
+const usesText = (f) => plural(report.counts.get(f.id) || 0, 'use')
+function context(f, b) {
+  const map = connections(f)
+  const { incoming, outgoing } = map.get(b.id)
+  const peer = (id) => definition(map.get(id).b).name
+  const from =
+    incoming.length === 1
+      ? peer(incoming[0].source)
+      : incoming.length
+        ? plural(incoming.length, 'input')
+        : 'Unconnected'
+  const branch = (incoming.length === 1 && incoming[0].label) || from
+  const next = outgoing.length === 1 ? peer(outgoing[0].target) : plural(outgoing.length, 'exit')
+  return { from, branch, next, summary: branch + ' → ' + next }
+}
+function caller() {
+  const { via } = project.trail.at(-1)
+  const parent = flows.get(project.trail.at(-2)?.flow)
+  const b = parent?.blocks.find((b) => b.id === via)
+  return b && { parent, b, ...context(parent, b) }
+}
+function scope(f) {
+  const n = report.counts.get(f.id)
+  return n
+    ? '<div class="scope">' +
+        icon('layers') +
+        '<span>Editing <b>' +
+        esc(f.name) +
+        '</b> affects ' +
+        (n === 2 ? 'both uses' : plural(n, 'use')) +
+        '.</span>' +
+        button('uses', 'link-2', usesText(f), 'View uses', f.id) +
+        '</div>'
+    : ''
+}
+function tree() {
+  const query = $('#search').value.trim().toLowerCase()
+  const match = (s) => s?.toLowerCase().includes(query)
+  const group = (f) => {
+    const active = flow === f
+    if (!active && !query && !collapsed.has(f.id) && f !== flows.get(project.main)) return row(f, false)
+    const counts = new Map()
+    for (const b of f.blocks) {
+      const name = definition(b).name
+      counts.set(name, (counts.get(name) || 0) + 1)
+    }
+    const items = []
+    const tuples = new Map()
+    for (const b of f.blocks) {
+      const d = definition(b)
+      const duplicate = counts.get(d.name) > 1
+      const detail = duplicate ? context(f, b).summary : ''
+      let snippet = detail
+      const title = match(d.name)
+      if (query && !title && !match(detail)) {
+        if (!match(d.description)) continue
+        snippet = excerpt(d.description, query)
+      }
+      const key = d.name + ' ' + detail
+      if (duplicate) tuples.set(key, (tuples.get(key) || 0) + 1)
+      items.push({ b, d, title, snippet, key })
+    }
+    const arrows = query ? f.arrows.filter((a) => match(a.label) || match(a.description)) : []
+    if (query && !items.length && !arrows.length && !match(f.name) && !match(f.description)) return ''
+    const expanded = query ? !!(items.length + arrows.length) : active !== collapsed.has(f.id)
+    let html = row(f, expanded)
+    if (!expanded) return html
+    html += '<div class="children">'
+    for (const { b, d, snippet, key } of items.sort((a, b) => Number(b.title) - Number(a.title))) {
+      const hint =
+        snippet + (tuples.get(key) > 1 ? ' · (' + Math.round(b.x) + ', ' + Math.round(b.y) + ')' : '')
+      html += `<button data-action="locate" data-arg="${f.id}:${b.id}" class="${active && selected.has(b.id) ? 'highlight' : ''}" title="${esc(d.name)}">${glyph(d, 15)}<span>${esc(d.name)}${hint ? '<small>' + esc(hint) + '</small>' : ''}</span>${b.ref ? icon('arrow-up-right', 14) : ''}</button>`
+    }
+    for (const a of arrows) {
+      const name = (id) => definition(connections(f).get(id).b).name
+      html += `<button data-action="findArrow" data-arg="${f.id}:${a.id}">${icon('arrow-right')}<span>${esc(a.label || 'Unlabeled arrow')}<small>${esc(name(a.source) + ' → ' + name(a.target))}</small>${match(a.description) ? '<small>' + esc(excerpt(a.description, query)) + '</small>' : ''}</span></button>`
+    }
+    return html + '</div>'
+  }
+  function row(f, expanded) {
+    return `<div class="tree-row ${flow === f ? 'active' : ''}">
+     ${button('expand', expanded ? 'chevron-down' : 'chevron-right', '', expanded ? 'Collapse' : 'Expand', f.id)}
+     <button data-action="visit" data-arg="${f.id}" title="${esc(f.name)}">${icon(f.id === project.main ? 'workflow' : 'layers')}<span>${esc(f.name)}</span></button>
+     ${f.id !== project.main ? button('uses', 'link-2', usesText(f), 'Find all uses', f.id) : ''}
+     ${button('flowMenu', 'ellipsis', '', 'Flow options', f.id)}</div>`
+  }
+  const root = group(flows.get(project.main))
   const library = project.flows
-    .filter((f) => f !== main)
+    .filter((f) => f.id !== project.main)
     .map(group)
     .join('')
+  const old = document.activeElement
+  const keep = $('#tree').contains(old) ? [old.dataset.action, old.dataset.arg] : null
   $('#tree').innerHTML =
-    (root ? `<h3>Project</h3>${root}` : '') +
-    (library || !search
-      ? `<h3>Reusable flows${button('create', 'plus', '', 'New reusable flow')}</h3>${library || '<p>Create a flow to use in multiple places.</p>'}`
+    (root ? '<h3>Project</h3>' + root : '') +
+    (library || !query
+      ? '<h3>Reusable flows' +
+        button('create', 'plus', '', 'New reusable flow') +
+        '</h3>' +
+        (library || '<p>Create a flow to use in multiple places.</p>')
       : '') +
-    (!root && !library && search ? '<p>No results found.</p>' : '')
+    (!root && !library && query
+      ? '<p>No matches for “' + esc(query) + '”</p>' + button('clearSearch', 'x', 'Clear search')
+      : '')
+  if (keep)
+    $('#tree [data-action="' + keep[0] + '"][data-arg="' + keep[1] + '"]')?.focus({ preventScroll: true })
+}
+function excerpt(text, q) {
+  const i = Math.max(0, text.toLowerCase().indexOf(q) - 16)
+  return (i ? '…' : '') + text.slice(i, i + q.length + 38)
+}
+
+function navigation() {
+  const trail = project.trail
+  const start = trail.findLastIndex((s) => !s.via)
+  const from = caller()
+  const crumbs = []
+  if (trail[start].flow !== project.main) crumbs.push('<span class="library">Reusable flows</span>')
+  for (let i = start; i < trail.length; i++) {
+    if (i > start && i < trail.length - 2) {
+      if (i === start + 1) crumbs.push(button('ancestors', 'ellipsis', '', 'Earlier levels'))
+      continue
+    }
+    const id = trail[i].flow
+    crumbs.push(
+      button(
+        'crumb',
+        id === project.main ? 'workflow' : 'layers',
+        flows.get(id).name,
+        flows.get(id).name,
+        String(i),
+      ),
+    )
+  }
+  $('#trail').innerHTML =
+    (trail.length > 1 ? button('back', 'arrow-left', '', 'Go back') : '') +
+    '<div>' +
+    crumbs.join(icon('chevron-right', 14)) +
+    '</div>' +
+    (from ? '<span class="via" title="' + esc(from.summary) + '">via ' + esc(from.branch) + '</span>' : '') +
+    button('flowMenu', 'ellipsis', '', 'Flow options', flow.id)
+  $('#trail div').scrollLeft = $('#trail div').scrollWidth
+  $('#context').innerHTML = scope(flow)
+  const ret = $('#return')
+  ret.hidden = !from
+  if (from) {
+    const arrows = connections(from.parent).get(from.b.id).outgoing
+    ret.innerHTML =
+      '<button data-action="back">' +
+      icon('arrow-left') +
+      '<span>Return to ' +
+      esc(from.parent.name) +
+      ' · ' +
+      esc(from.branch) +
+      arrows
+        .map(
+          (a) =>
+            '<small>' +
+            esc(
+              (a.label ? a.label + ' → ' : '') + definition(connections(from.parent).get(a.target).b).name,
+            ) +
+            '</small>',
+        )
+        .join('') +
+      '</span></button>'
+  }
+}
+function inFrame({ blocks, view: { x, y, zoom } }) {
+  const box = bounds(blocks)
+  return (
+    Math.max(x - box.l, box.r - x) * zoom <= frame.clientWidth / 2 &&
+    Math.max(y - box.t, box.b - y) * zoom <= frame.clientHeight / 2
+  )
 }
 
 function render() {
   flows = new Map(project.flows.map((f) => [f.id, f]))
   flow = flows.get(project.trail.at(-1).flow)
-  view = flow.view ?? fit(flow.blocks)
   report = analyze(project)
   const n = report.issues.length
   $('#checks').innerHTML =
@@ -242,55 +465,164 @@ function render() {
     (n ? `${n} design issue${n === 1 ? '' : 's'}` : 'No issues') +
     icon('chevron-right', 15)
   $('#checks').className = n ? 'warning' : ''
-  $('#project').innerHTML =
-    icon('folder', 18) + '<span>' + esc(project.name) + '</span>' + icon('chevron-down', 15)
+  $('#project').innerHTML = '<span>' + esc(project.name) + '</span>' + icon('chevron-down', 15)
   document.title = project.name + ' · Flow Designer'
   $('[data-action=undo]').disabled = !undo.length
   $('[data-action=redo]').disabled = !redo.length
-  $('#trail').innerHTML =
-    button('toggle', 'panel-left', '', 'Show explorer') +
-    (project.trail.length > 1 ? button('back', 'arrow-left', '', 'Go back') : '') +
-    '<div>' +
-    project.trail
-      .map(
-        (s, i) =>
-          `<button data-action="crumb" data-arg="${i}" title="${esc(flows.get(s.flow).name)}">${icon(s.flow === project.main ? 'workflow' : 'layers')}${esc(flows.get(s.flow).name)}</button>`,
-      )
-      .join(icon('chevron-right', 14)) +
-    '</div>' +
-    button('flowMenu', 'ellipsis', '', 'Flow options', flow.id)
-  $('#trail div').scrollLeft = $('#trail div').scrollWidth
-  const count = (items, label) => items.length + ' ' + label + (items.length === 1 ? '' : 's')
-  $('#count').textContent = count(flow.blocks, 'block') + '  ·  ' + count(flow.arrows, 'arrow')
-  $('#empty').hidden = !!flow.blocks.length
+  indexes.clear()
+  navigation()
+  $('#quick-checks').innerHTML =
+    icon(n ? 'circle-alert' : 'circle-check') + '<span>Checks' + (n ? ' · ' + n : '') + '</span>'
+  $('#quick-checks').title = n ? plural(n, 'design issue') : 'Checks · No issues'
+  $('#count').textContent = plural(stepCount(flow), 'step')
+  $('#empty').hidden = !!firstArrow(flow)
   $('#empty').innerHTML =
     icon('workflow', 36) +
-    '<h2>Start this flow</h2><p>The first block becomes your entry point.</p>' +
+    '<h2>Add the first block</h2><p>Entry connects automatically.</p>' +
     button('add', 'plus', 'Add block') +
-    button('insert', 'layers', 'Use a flow')
-  cards(flow, definition)
+    (project.flows.length > 1
+      ? button('insert', 'layers', 'Use flow')
+      : button('createInsert', 'layers', 'Create reusable flow'))
+  layoutFlow()
+  frame.prepare(bounds(scene).w)
+  view = flow.view ?? initialView()
   setMode('select')
   updateView()
 }
+function layoutFlow() {
+  cards(flow, definition)
+  scene = layoutCards(flow)
+  for (const b of flow.blocks.filter((b) => b.ref)) {
+    const control = $(`[data-block="${b.id}"] [data-action=inside]`)
+    control.ariaLabel = 'Open ' + definition(b).name + ' via ' + context(flow, b).branch
+  }
+}
 
+// Saved coordinates use the full camera frame. Only controls such as Fit
+// and the minimap need the center of the currently visible part of it.
+function origin() {
+  return {
+    x: frame.left + frame.clientWidth / 2 - canvas.getBoundingClientRect().left,
+    y: frame.clientHeight / 2,
+  }
+}
+function visibleView() {
+  const center = origin()
+  return {
+    x: view.x + (canvas.clientWidth / 2 - center.x) / view.zoom,
+    y: view.y + (canvas.clientHeight / 2 - center.y) / view.zoom,
+    zoom: view.zoom,
+  }
+}
+function centeredView({ x, y, zoom }) {
+  const center = origin()
+  return {
+    x: x + (center.x - canvas.clientWidth / 2) / zoom,
+    y: y + (center.y - canvas.clientHeight / 2) / zoom,
+    zoom,
+  }
+}
+
+const phone = matchMedia('(max-width:599px)')
+let pathPreference = localStorage.getItem('reader'),
+  mapVisible = false,
+  previousView
+function readingPath() {
+  return (pathPreference ? pathPreference === 'path' : phone.matches) && firstArrow(flow) && mode === 'select'
+}
+function initialView() {
+  const fitted = fit(scene, frame)
+  if (fitted.zoom >= 0.9) return fitted
+  const first = scene.find((b) => b.id === firstArrow(flow)?.target)
+  if (!first) return fitted
+  const box = bounds(scene)
+  const half = frame.clientWidth / 2
+  return {
+    x: box.w <= frame.clientWidth ? box.x : clamp(first.x, box.l + half - 24, box.r - half + 24),
+    y: box.h < frame.clientHeight - 200 ? box.y : first.y,
+    zoom: 1,
+  }
+}
+// Reading history is local to this session and never changes the diagram.
+const visitedSteps = new WeakMap()
+function displayPath() {
+  const panel = $('#read-path')
+  panel.hidden = !readingPath()
+  document.body.classList.toggle('reading', !panel.hidden)
+  for (const el of document.querySelectorAll('#views [data-action]'))
+    el.setAttribute('aria-pressed', el.dataset.action === (panel.hidden ? 'canvas' : 'path'))
+  canvas.inert = !panel.hidden
+  if (panel.hidden) return
+  const b = current() || blockById(focusedArrow()?.source || firstArrow(flow).target)
+  const { incoming, outgoing } = connections(flow).get(b.id)
+  const item = definition(b)
+  if (!visitedSteps.has(flow)) visitedSteps.set(flow, new Set())
+  const visited = visitedSteps.get(flow)
+  visited.add(b.id)
+  const pathButton = (a, next) => {
+    const dest = blockById(next ? a.target : a.source)
+    const seen = next && visited.has(dest.id)
+    const label = a.label || (a.auto ? 'Automatic exit' : next ? 'Next' : 'From')
+    return `<button data-action="follow" data-arg="${dest.id}" class="path-link ${next ? 'outgoing' : 'incoming'}">${icon(next ? (seen ? 'repeat' : 'arrow-right') : 'arrow-left')}<span>${esc(label)}${seen ? ' · Already visited' : ''}<b>${esc(definition(dest).name)}</b></span></button>`
+  }
+  panel.innerHTML = `<div>${incoming.map((a) => pathButton(a, false)).join('')}
+ <div class="path-item ${b.ref ? 'shared' : ''}"><button data-action="locate" data-arg="${flow.id}:${b.id}" title="Show properties">${glyph(item)}${esc(item.name)}</button>
+ ${b.ref ? button('openRef', 'arrow-up-right', 'Open', 'Open ' + item.name, b.id) : b.kind ? '' : button('editPath', 'pencil', 'Edit', 'Edit ' + item.name, b.id)}</div>
+ ${item.description ? '<p>' + esc(item.description) + '</p>' : ''}
+ ${outgoing.map((a) => pathButton(a, true)).join('')}
+ ${!outgoing.length && caller() ? button('back', 'arrow-left', 'Return to ' + caller().parent.name) : ''}</div>`
+  panel.scrollTop = Math.max(0, panel.querySelector('.path-item').offsetTop - 85)
+}
 function updateView() {
   const { x, y, zoom: z } = view
-  const dx = canvas.clientWidth / 2 - x * z,
-    dy = canvas.clientHeight / 2 - y * z
+  const percent = Math.round(z * 100)
+  const mapView = percent < 25
+  const center = origin()
+  const dx = center.x - x * z,
+    dy = center.y - y * z
   $('#world').style.transform = `translate(${dx}px,${dy}px) scale(${z})`
   canvas.style.backgroundPosition = `${dx}px ${dy}px`
-  const gap = 22 * z * (z < 0.45 ? 4 : z < 0.75 ? 2 : 1)
+  canvas.dataset.level = mapView ? 'map' : z < 0.9 ? 'overview' : 'read'
+  canvas.style.setProperty('--z', z)
+  if (mapView) $('#zoom [data-action=reset]').title = 'Map view · Reset zoom'
+  else $('#zoom [data-action=reset]').title = 'Reset zoom to 100%'
+  $('#zoom [data-action=read]').hidden = z >= 0.9
+  $('#zoom').classList.toggle('map-view', mapView)
+  $('#map').hidden = !mapVisible
+  const box = bounds(scene)
+  const clippedLeft = dx + box.l * z < 0,
+    clippedRight = dx + box.r * z > canvas.clientWidth
+  $('#count').textContent =
+    (clippedLeft ? '←  ' : '') +
+    (mapView ? 'Map view · ' : '') +
+    plural(stepCount(flow), 'step') +
+    (clippedRight ? '  →' : '')
+  const gap = 24 * z * (z < 0.45 ? 4 : z < 0.75 ? 2 : 1)
   canvas.style.backgroundSize = `${gap}px ${gap}px`
-  $('[data-action=reset]').textContent = Math.round(z * 100) + '%'
-  minimap(flow.blocks, view, canvas)
+  $('[data-action=reset]').textContent = percent + '%'
+  if (mapVisible) minimap(scene, visibleView(), canvas)
   positionSelection()
+  showPreview()
+}
+function showPreview(item) {
+  const el = $('#preview')
+  const a = focusedArrow(),
+    b = current()
+  el.hidden = !!readingPath() || (!item && (view.zoom >= 0.9 || (!a && !b)))
+  el.textContent = item || (a ? arrowName(a) : b ? definition(b).name : '')
+}
+function arrowName(a) {
+  return [definition(blockById(a.source)).name, a.label, definition(blockById(a.target)).name]
+    .filter(Boolean)
+    .join(' → ')
 }
 function camera(next) {
   flow.view = view = next
   updateView()
   changed(220)
 }
-function zoom(factor, anchor = view) {
+function zoom(factor, anchor = visibleView()) {
+  if (readingPath()) return
   const z = clamp(factor, 0.05, 4)
   camera({
     zoom: z,
@@ -298,18 +630,29 @@ function zoom(factor, anchor = view) {
     y: anchor.y + ((view.y - anchor.y) * view.zoom) / z,
   })
 }
-new ResizeObserver(() => {
-  if (flow) {
-    if (!flow.view) view = fit(flow.blocks)
-    updateView()
+let frameWidth, frameHeight
+function resizeView() {
+  if (!flow) return
+  // Changing the visible clip alone must never trigger a new automatic fit.
+  if (frameWidth !== frame.clientWidth || frameHeight !== frame.clientHeight) {
+    frameWidth = frame.clientWidth
+    frameHeight = frame.clientHeight
+    if (!flow.view) view = initialView()
   }
-}).observe(canvas)
-$('#map').addEventListener('navigate', (e) => camera({ ...view, ...e.detail }))
+  if ($('#read-path').hidden === !!readingPath()) selection()
+  updateView()
+}
+$('#map').addEventListener('navigate', (e) => camera(centeredView({ ...view, ...e.detail })))
 
 function openFlow(fid, via = null) {
   if (fid === flow.id && !via) return
-  if (via && project.trail.some((s) => s.flow === fid)) toast('Recursive reference in this path')
-  project.trail.at(-1).view = { ...view }
+  if (
+    via &&
+    project.trail.slice(project.trail.findLastIndex((step) => !step.via)).some((s) => s.flow === fid)
+  )
+    toast('Recursive reference in this path')
+  project.trail.at(-1).view = readingPath() ? flow.view : { ...view }
+  previousView = null
   project.trail.push({ flow: fid, via, view: null })
   clearSelection()
   collapsed.clear()
@@ -318,6 +661,7 @@ function openFlow(fid, via = null) {
 }
 function back(index) {
   if (index < 0 || index >= project.trail.length - 1) return
+  previousView = null
   const via = project.trail[index + 1].via
   project.trail.length = index + 1
   const step = project.trail[index]
@@ -329,16 +673,157 @@ function back(index) {
   changed()
   render()
 }
-function locate(fid, bid) {
+function locate(fid, bid, inspect = true) {
   openFlow(fid)
   if (bid) {
-    const { x, y } = blockById(bid)
+    $('#status').textContent = definition(blockById(bid)).name + ' · ' + context(flow, blockById(bid)).summary
+    const { x, y } = scene.find((b) => b.id === bid)
     selected = new Set([bid])
     edge = null
-    camera({ x, y, zoom: Math.max(view.zoom, 0.85) })
+    if (!readingPath()) camera(centeredView({ x, y, zoom: Math.max(view.zoom, 1) }))
+    if (!inspect) closeInspector()
     setMode('select')
+    if (inspect) inspectSelection()
   }
-  if (matchMedia('(max-width:760px)').matches) document.body.classList.remove('show')
+  if (frame.compact.matches) frame.toggle(false)
+  if (readingPath()) $('#read-path .path-item button')?.focus({ preventScroll: true })
+}
+
+const inspector = $('#inspector')
+let inspectionTimer,
+  revealSelection = false
+
+async function closeInspector() {
+  clearTimeout(inspectionTimer)
+  if (inspector.inert) return
+  // Keep the panel rendered until its edge has moved offscreen. Setting
+  // hidden at the start cancels the transition in Firefox and LibreWolf.
+  inspector.inert = true
+  const slides = inspector.getAnimations()
+  if (slides.length) await Promise.allSettled(slides.map((slide) => slide.finished))
+  if (!inspector.inert) return // Reopened mid-slide.
+  inspector.hidden = true
+  frame.layout()
+  updateView()
+}
+function inspectSelection() {
+  clearTimeout(inspectionTimer)
+  const arrow = focusedArrow()
+  const block = selected.size === 1 && current()
+  if (!arrow && !block) return closeInspector()
+  const item = arrow || definition(block)
+  const name = arrow ? arrow.label || 'Unlabeled arrow' : item.name
+  const type = arrow ? 'Arrow' : block.kind ? 'Flow boundary' : block.ref ? 'Flow reference' : 'Atomic block'
+  const link = (id) =>
+    button('locate', 'crosshair', definition(blockById(id)).name, 'Select block', flow.id + ':' + id)
+  const list = (items, next) =>
+    items
+      .map((a) => {
+        const id = next ? a.target : a.source
+        const label = a.label || (a.auto ? 'Automatic exit' : next ? 'Continue' : 'From')
+        const peer = definition(blockById(id)).name
+        return `<div class="connection" data-route="${a.id}">
+    <button data-action="locate" data-arg="${flow.id}:${id}" aria-label="${esc(arrowName(a))}"><span><small>${esc(label)}</small>${esc(peer)}</span>${icon(next ? 'arrow-right' : 'arrow-left')}</button>
+    ${button('inspectArrow', 'move-up-right', '', 'Inspect arrow · ' + arrowName(a), a.id)}</div>`
+      })
+      .join('')
+  const auto = (a) =>
+    a?.auto
+      ? '<p>This exit disappears when you connect another step.</p>' +
+        button('keep', 'check', 'Keep this exit', 'Keep exit', a.id)
+      : ''
+  let content = '',
+    actions = ''
+  if (arrow) {
+    content = '<h3>From</h3>' + link(arrow.source) + '<h3>To</h3>' + link(arrow.target) + auto(arrow)
+    actions = button('edit', 'pencil', 'Edit arrow')
+  } else {
+    const { incoming, outgoing } = connections(flow).get(block.id)
+    content =
+      (outgoing.length
+        ? '<h3>Next in ' +
+          esc(flow.name) +
+          '</h3>' +
+          list(outgoing, true) +
+          auto(outgoing.find((a) => a.auto))
+        : '') + (incoming.length ? '<h3>Incoming (' + incoming.length + ')</h3>' + list(incoming, false) : '')
+    if (block.ref) {
+      content +=
+        '<div class="shared-row"><b>Shared flow</b>' +
+        button('uses', 'link-2', usesText(item), 'Find all uses', block.ref) +
+        '</div>'
+      actions =
+        button('openRef', 'arrow-up-right', 'Open ' + name, 'Open shared flow', block.id) +
+        button('edit', 'pencil', 'Edit shared details')
+    } else if (!block.kind) actions = button('edit', 'pencil', 'Edit block')
+    if (block.kind === 'entry' && outgoing.length)
+      actions = button('start', 'move-up-right', 'Choose first block')
+  }
+  const active = document.activeElement
+  const restore = inspector.contains(active) && active.dataset.action
+  const scroll = $('.inspector-body')?.scrollTop || 0
+  $('#properties-content').innerHTML =
+    `<div class="side-title">Properties<div class="spacer"></div>${button('more', 'ellipsis', '', 'More actions')}${button('closeInspector', 'x', '', 'Close properties')}</div>
+  <div class="inspector-body">
+  <div class="inspector-title">${arrow ? glyph({ icon: 'move-up-right' }) : glyph(item)}
+  <div><h2 dir="auto">${esc(name)}</h2><small>${block?.ref ? 'This use · ' + esc(context(flow, block).branch) : arrow?.auto ? 'Automatic exit' : type}</small></div></div>
+  ${content}
+  ${!block?.ref ? '<h3>Description</h3>' : ''}
+  <div class="full-description" dir="auto">${item.description?.trim() ? esc(item.description) : '<em>No description yet.</em>'}</div>
+  ${block && !block.kind ? '<p>' + (block.ref ? plural(stepCount(item), 'step') + ' · ' : '') + esc(operations[operationKey(item.icon)][0]) + '</p>' : ''}
+  <div class="inspector-actions">${actions}</div>
+  ${block?.ref ? '<p>Editing the shared flow affects ' + usesText(item) + '. These arrows apply only to this use.</p>' : ''}
+  </div>`
+  if (restore) {
+    const target = $(`#inspector [data-action="${restore}"][data-arg="${active.dataset.arg}"]`)
+    if (target) {
+      $('.inspector-body').scrollTop = scroll
+      target.focus({ preventScroll: true })
+    } else $('#inspector [data-action=closeInspector]').focus()
+  }
+  if (inspector.inert || revealSelection) {
+    revealSelection = false
+    inspector.hidden = false
+    inspector.inert = false
+    frame.layout()
+    // Reveal the selection without changing zoom or the stored view.
+    updateView()
+    if (readingPath()) return
+    const target = block
+      ? $(`[data-block="${block.id}"]`)
+      : $(`.label[data-edge="${edge}"]:not([hidden])`) || $(`.wire[data-edge="${edge}"]`)
+    const rect = target.getBoundingClientRect(),
+      area = canvas.getBoundingClientRect()
+    const dx = frame.visibleWidth / 2 - (rect.left + rect.width / 2 - area.left)
+    const dy = frame.visibleHeight / 2 - (rect.top + rect.height / 2 - area.top)
+    const mx = Math.max(0, (frame.visibleWidth - rect.width) / 2 - 18)
+    const my = Math.max(0, (frame.visibleHeight - rect.height) / 2 - (frame.visibleWidth <= 560 ? 110 : 80))
+    let x = view.x - (dx - clamp(dx, -mx, mx)) / view.zoom
+    // Include the immediate continuation when it can fit at the existing scale.
+    if (block && !block.kind && !flow.view && !frame.compact.matches) {
+      const next = connections(flow).get(block.id).outgoing
+      const dest = next.length === 1 && scene.find((b) => b.id === next[0].target)
+      if (
+        dest &&
+        !dest.kind &&
+        Math.abs(dest.x - block.x) * view.zoom + rect.width + 64 <= frame.visibleWidth
+      ) {
+        const right = origin().x + (dest.x + W / 2 - x) * view.zoom
+        if (right > frame.visibleWidth + rect.width * 0.4) x += (right - frame.visibleWidth + 32) / view.zoom
+      }
+    }
+    const y = view.y - (dy - clamp(dy, -my, my)) / view.zoom
+    if (x !== view.x || y !== view.y) {
+      view = { ...view, x, y }
+      updateView()
+    }
+  }
+}
+// Let the second click of a double-click land before resizing the canvas.
+function queueInspection() {
+  clearTimeout(inspectionTimer)
+  if (!inspector.inert) inspectSelection()
+  else inspectionTimer = setTimeout(inspectSelection, 260)
 }
 
 function clearSelection() {
@@ -348,6 +833,8 @@ function clearSelection() {
 }
 function setMode(next) {
   source = null
+  $('#status').textContent =
+    next === 'hand' ? 'Pan mode' : next === 'connect' ? 'Connect mode' : 'Select mode'
   canvas.dataset.mode = mode = next
   for (const b of document.querySelectorAll('#tools button'))
     b.classList.toggle('active', b.dataset.action === mode)
@@ -355,51 +842,130 @@ function setMode(next) {
   selection()
 }
 function selection() {
+  if (!edge && selected.size !== 1) closeInspector()
+  else if (!inspector.inert) inspectSelection()
   tree()
-  wires(flow, edge)
+  displayPath()
+  showPreview()
+  drawWires()
   for (const node of document.querySelectorAll('.node')) {
+    node.classList.remove('invalid')
     node.classList.toggle('selected', selected.has(node.dataset.block))
     node.classList.toggle('source', node.dataset.block === source)
   }
-  $('#hint').hidden = mode !== 'connect'
-  $('#hint').textContent =
-    (source ? 'Choose the destination' : 'Choose the starting block') + ' · Esc to cancel'
+  highlight()
+  const group = selected.size > 1 && !readingPath()
+  canvas.classList.toggle('multiple', group)
+  $('#group-frame').hidden = !group || drag?.type === 'box'
+  $('#hint').hidden = mode !== 'connect' && mode !== 'move'
+  $('#hint').innerHTML =
+    mode === 'move'
+      ? 'Click to place · Esc to cancel'
+      : mode === 'connect'
+        ? button('choose', 'search', source ? 'Choose destination' : 'Choose source') + ' · Esc to cancel'
+        : ''
   const bar = $('#selection'),
     b = current()
-  bar.hidden = !edge && !selected.size
+  bar.hidden = (!edge && !selected.size) || !!readingPath()
   if (bar.hidden) return
   let items = ''
   if (edge) items = button('edit', 'pencil', 'Edit arrow')
-  else if (selected.size > 1) items = button('extract', 'group', 'Extract flow')
-  else {
-    items = button('edit', 'pencil', 'Edit') + button('start', 'move-up-right', '', 'Draw arrow from here')
-    if (b.ref)
-      items +=
-        button('copy', 'copy', '', 'Make independent copy') +
-        button('uses', 'link-2', '', 'Find all uses', b.ref)
-    else items += button('convert', 'layers', '', 'Convert to flow')
-    if (flow.entry !== b.id) items += button('entry', 'play', '', 'Set as entry point')
-  }
-  bar.innerHTML = items + '<i></i>' + button('remove', 'trash-2', '', 'Delete')
+  else if (b.kind === 'entry' && firstArrow(flow))
+    items = button('start', 'move-up-right', 'Choose first block')
+  else if (group)
+    items =
+      button(
+        'move',
+        'grip-vertical',
+        'Move ' + selected.size + ' steps',
+        'Drag the selection or click to place it',
+      ) +
+      '<i></i>' +
+      button('extract', 'group', 'Extract…', 'Extract ' + selected.size + ' steps into a flow')
+  else if (!b.kind)
+    items =
+      (b.ref
+        ? button('openRef', 'arrow-up-right', 'Open flow', 'Open shared flow', b.id)
+        : button('edit', 'pencil', 'Edit block')) +
+      button('start', 'corner-down-right', 'Connect', 'Draw arrow from here')
+  items += button('more', 'ellipsis', '', 'More actions')
+  bar.innerHTML = items
   positionSelection()
+}
+// Selection and hover only change emphasis. Recalculate geometry after
+// layoutCards produces a new scene, including moves and disclosure changes.
+let drawnScene, drawnRoutes
+function drawWires() {
+  if (drawnScene === scene) return
+  drawnRoutes = wires(
+    { blocks: scene, arrows: flow.arrows },
+    arrowName,
+    drag?.type === 'move' ? drawnRoutes : undefined,
+  )
+  drawnScene = scene
+}
+function highlight(id) {
+  const trace = new Set(
+    id
+      ? [id]
+      : edge
+        ? [edge]
+        : selected.size === 1
+          ? flow.arrows.filter((a) => a.source === current().id || a.target === current().id).map((a) => a.id)
+          : [],
+  )
+  for (const el of document.querySelectorAll('#world [data-edge]')) {
+    el.classList.toggle('on', el.dataset.edge === edge)
+    const active = trace.has(el.dataset.edge)
+    el.classList.toggle('trace', active)
+    if (el.matches('.wire')) el.lastChild.setAttribute('marker-end', 'url(#tip' + Number(active) + ')')
+  }
+  const peer = flow.arrows.find((a) => a.id === id)
+  for (const node of document.querySelectorAll('.node'))
+    node.classList.toggle('peer', !!peer && [peer.target, peer.source].includes(node.dataset.block))
+}
+for (const event of ['mouseover', 'focusin', 'mouseout', 'focusout'])
+  inspector.addEventListener(event, (e) => {
+    const el = event.endsWith('out') ? e.relatedTarget : e.target
+    highlight(el?.closest?.('[data-route]')?.dataset.route)
+  })
+function selectionBounds() {
+  return bounds(scene.filter((b) => selected.has(b.id)))
 }
 function positionSelection() {
   const bar = $('#selection')
+  const frame = $('#group-frame')
+  const box = selected.size && selectionBounds()
+  if (!frame.hidden && box) {
+    const pad = 12 / view.zoom
+    frame.style.cssText =
+      locationStyle(box.l - pad, box.t - pad) + `;width:${box.w + 2 * pad}px;height:${box.h + 2 * pad}px`
+  }
   if (bar.hidden) return
   const rect = canvas.getBoundingClientRect()
+  const center = origin()
   let x = rect.width / 2,
     y = 66
-  if (selected.size) {
-    const box = bounds(flow.blocks.filter((b) => selected.has(b.id)))
-    x += (box.x - view.x) * view.zoom
-    y = rect.height / 2 + (box.t - view.y) * view.zoom - 58 - (selected.has(flow.entry) ? 31 * view.zoom : 0)
-    if (y < 56) y = rect.height / 2 + (box.b - view.y) * view.zoom + 12
+  if (box) {
+    const gap = frame.hidden ? 12 : 23
+    x = center.x + (box.x - view.x) * view.zoom
+    y = center.y + (box.t - view.y) * view.zoom - bar.offsetHeight - gap
+    if (y < 56) y = center.y + (box.b - view.y) * view.zoom + gap
   }
   bar.style.left = clamp(x - bar.offsetWidth / 2, 8, rect.width - bar.offsetWidth - 8) + 'px'
   bar.style.top = clamp(y, 56, rect.height - 142) + 'px'
 }
 
+let menuAnchor
+function dismissMenu(restore = false) {
+  if (menu.hidden) return
+  menu.hidden = true
+  menuAnchor?.setAttribute('aria-expanded', 'false')
+  if (restore) menuAnchor?.focus()
+}
 function popup(anchor, html) {
+  menuAnchor = anchor
+  anchor.setAttribute('aria-expanded', 'true')
   const r = anchor.getBoundingClientRect()
   menu.innerHTML = html
   menu.hidden = false
@@ -408,9 +974,10 @@ function popup(anchor, html) {
     (r.bottom + menu.offsetHeight + 10 > innerHeight
       ? Math.max(8, r.top - menu.offsetHeight - 6)
       : r.bottom + 6) + 'px'
+  menu.querySelector('button')?.focus()
 }
 function modal(title, body, submit, apply, destructive = false) {
-  dialog.innerHTML = `<form><div class="heading"><h2>${esc(title)}</h2>${button('close', 'x', '', 'Close')}</div>
+  dialog.innerHTML = `<form><div class="heading"><h2 id="dialog-title">${esc(title)}</h2>${button('close', 'x', '', 'Close')}</div>
     ${body}${
       submit
         ? `<footer><button type="button" data-action="close">Cancel</button>
@@ -431,26 +998,72 @@ function modal(title, body, submit, apply, destructive = false) {
     apply(data)
   }
   dialog.showModal()
+  dialog.scrollTop = 0
   dialog.querySelector('input[type=text]')?.select()
 }
 function nameField(name = '', label = 'Name') {
   return `<label>${label}<input type="text" required name="name" maxlength="200" pattern=".*\\S.*" autocomplete="off" value="${esc(name)}"></label>`
 }
+function operationPicker(initial) {
+  const option = ([key, [label, hint]]) =>
+    `<label title="${label}"><input type="radio" name="icon" value="${key}" aria-label="${label}" aria-description="${hint}" ${key === initial ? 'checked' : ''}>${glyph({ icon: key })}${label}</label>`
+  const groups = Object.entries(operationGroups).map(
+    ([group, choices]) =>
+      `<div class="operation-group" role="group" aria-label="${group}"><span>${group}</span>${Object.entries(choices).map(option).join('')}</div>`,
+  )
+  return `<fieldset><legend>Operation</legend>${groups.join('')}<div class="operation-hint"></div></fieldset>`
+}
+
 function details(title, initial, submit, apply, note = '') {
   modal(
     title,
-    note +
-      nameField(initial.name) +
-      `
-    <label>Description<textarea name="description" rows="4" placeholder="Describe what happens here…">${esc(initial.description ?? '')}</textarea></label>
-    <fieldset><legend>Icon</legend>${icons.map((i) => `<label title="${i}"><input type="radio" name="icon" value="${i}" ${i === initial.icon ? 'checked' : ''}>${glyph({ icon: i })}</label>`).join('')}</fieldset>`,
+    (note || (initial !== flow ? scope(flow) : '')) +
+      nameField(initial.name, title === 'Add block' ? 'Name · e.g. Check columns' : 'Name') +
+      `<label>Description<textarea name="description" rows="4" placeholder="Explain the rule, result or exception…">${esc(initial.description ?? '')}</textarea></label>` +
+      '<button type="button" id="change-op" aria-expanded="false" aria-controls="picker"></button><div id="picker" hidden>' +
+      operationPicker(operationKey(initial.icon)) +
+      '</div>',
     submit,
     apply,
   )
+  const picker = dialog.querySelector('fieldset')
+  const toggle = $('#change-op')
+  toggle.onclick = () => {
+    const showing = $('#picker').hidden
+    $('#picker').hidden = !showing
+    toggle.setAttribute('aria-expanded', String(showing))
+    if (showing) picker.querySelector(':checked').focus()
+    else toggle.focus()
+  }
+  const hint = picker.querySelector('.operation-hint')
+  const explain = (input) => {
+    const [label, description] = operations[input.value]
+    hint.innerHTML = `<strong>${label}</strong> ${description}`
+  }
+  const selectedHint = () => {
+    const input = picker.querySelector(':checked')
+    explain(input)
+    toggle.innerHTML =
+      'Operation ' +
+      glyph({ icon: input.value }, 16) +
+      esc(operations[input.value][0]) +
+      '<span class="spacer"></span>Change ' +
+      icon('chevron-down')
+  }
+  picker.onpointerover = (event) => {
+    const input = event.target.closest('label')?.querySelector('input')
+    if (input) explain(input)
+    else selectedHint()
+  }
+  picker.onpointerleave = selectedHint
+  picker.onchange = selectedHint
+  picker.onfocusin = selectedHint
+  selectedHint()
 }
 function pointForBlock() {
   // Prefer open space near the center of the current view.
-  let candidate = { x: view.x, y: view.y }
+  const center = visibleView()
+  let candidate = { x: center.x, y: center.y }
   const free = ({ x, y }) =>
     flow.blocks.every((b) => Math.abs(b.x - x) > W + 20 || Math.abs(b.y - y) > H + 30)
   for (let d = 0; !free(candidate); d++) {
@@ -461,7 +1074,7 @@ function pointForBlock() {
       [1, 0],
       [-1, 0],
     ][d % 4]
-    candidate = { x: view.x + x * radius * 270, y: view.y + y * radius * 158 }
+    candidate = { x: center.x + x * radius * 270, y: center.y + y * radius * 158 }
   }
   return candidate
 }
@@ -469,18 +1082,19 @@ function place(item, point = pointForBlock()) {
   clearSelection()
   const b = addBlock(flow, item, point)
   selected.add(b.id)
+  const center = visibleView()
   if (
     flow.view &&
-    (Math.abs(view.x - b.x) + W / 2 > canvas.clientWidth / 2 / view.zoom ||
-      Math.abs(view.y - b.y) + H / 2 > canvas.clientHeight / 2 / view.zoom)
+    (Math.abs(center.x - b.x) + W / 2 > canvas.clientWidth / 2 / view.zoom ||
+      Math.abs(center.y - b.y) + H / 2 > canvas.clientHeight / 2 / view.zoom)
   )
-    flow.view = fit(flow.blocks)
+    flow.view = null
 }
 function newBlock(point) {
   details('Add block', { name: '', icon: 'box' }, 'Add block', (data) => commit(() => place(data, point)))
 }
 function newFlow(insert) {
-  details('New reusable flow', { name: '', icon: 'layers' }, 'Create flow', (data) => {
+  details('New reusable flow', { name: '', icon: 'box' }, 'Create flow', (data) => {
     const f = makeFlow(data)
     commit(() => {
       project.flows.push(f)
@@ -494,25 +1108,39 @@ function edit(item) {
     const a = focusedArrow()
     modal(
       'Edit arrow',
-      `<p>${esc(definition(blockById(a.source)).name)} → ${esc(definition(blockById(a.target)).name)}</p>
-      <label>Label<input type="text" name="label" value="${esc(a.label)}" placeholder="When does this happen?"></label>`,
+      scope(flow) +
+        (a.auto ? '<p>Adding a label or description keeps this exit.</p>' : '') +
+        `<p>${esc(definition(blockById(a.source)).name)} → ${esc(definition(blockById(a.target)).name)}</p>
+      <label>Condition (optional)<input type="text" name="label" value="${esc(a.label)}" placeholder="When does this happen? For example, File is valid"></label>
+      <label>Description<textarea name="description" rows="4" placeholder="Describe this transition…">${esc(a.description ?? '')}</textarea></label>`,
       'Save',
-      (data) => commit(() => (a.label = data.label)),
+      (data) =>
+        commit(() => {
+          a.label = data.label
+          if (data.label || data.description) delete a.auto
+          if (data.description) a.description = data.description
+          else delete a.description
+        }),
     )
     return
   }
+  if ((item ?? current()).kind) return inspectSelection()
   const d = item ?? definition(current())
   const shared = flows.get(d.id) === d
   details(
-    shared ? 'Edit flow' : 'Edit block',
+    shared ? 'Edit shared details' : 'Edit block',
     d,
     'Save',
     (data) => commit(() => Object.assign(d, data)),
-    shared && report.counts.has(d.id) ? '<p>Changes apply to every reference to this flow.</p>' : '',
+    shared ? scope(d) : '',
   )
 }
+function canRemove() {
+  if (edge) return focusedArrow() !== firstArrow(flow) && !focusedArrow().auto
+  return selected.size && !current().kind
+}
 function remove() {
-  if (!edge && !selected.size) return
+  if (!canRemove()) return
   commit(() => {
     if (edge) flow.arrows = flow.arrows.filter((a) => a.id !== edge)
     else removeBlocks(flow, selected)
@@ -520,21 +1148,82 @@ function remove() {
   })
 }
 function showLocations(title, items) {
-  modal(
-    title,
-    `<div class="locations">${
-      items
-        .map(({ flow: f, block: b, reason }) => {
-          const name = b ? definition(b).name : f.name
-          const detail = reason
-            ? reason + (b ? ' · ' + f.name : '')
-            : f.name + ' · Block ' + (f.blocks.indexOf(b) + 1)
-          return `<button type="button" data-action="locate" data-arg="${f.id}:${b?.id ?? ''}">${icon(reason ? 'circle-alert' : 'corner-down-right')}<span>${esc(name)}<small>${esc(detail)}</small></span>${icon('chevron-right')}</button>`
-        })
-        .join('') || '<p>No references found.</p>'
-    }</div>`,
-  )
+  const ambiguous = new Map()
+  for (const { flow: f, block: b, reason } of items) {
+    if (reason) continue
+    const key = f.name + ' · ' + context(f, b).summary
+    ambiguous.set(key, (ambiguous.get(key) || 0) + 1)
+  }
+  const row = ({ flow: f, block: b, reason }) => {
+    const info = b?.ref && context(f, b)
+    const name = reason ? (b ? definition(b).name : f.name) : info.summary
+    const desc = reason
+      ? reason + (b ? ' · ' + f.name : '')
+      : f.name +
+        ' · from ' +
+        info.from +
+        (ambiguous.get(f.name + ' · ' + info.summary) > 1
+          ? ' · (' + Math.round(b.x) + ', ' + Math.round(b.y) + ')'
+          : '')
+    return `<button type="button" data-action="locate" data-arg="${f.id}:${b?.id || ''}">${icon(reason ? 'circle-alert' : 'corner-down-right')}<span>${esc(name)}<small>${esc(desc)}</small></span>${icon('chevron-right')}</button>`
+  }
+  const urgent = ({ reason }) => ['Unreachable block', 'Recursive reference'].includes(reason)
+  const group = (label, rows) => (rows.length ? '<h3>' + label + '</h3>' + rows.map(row).join('') : '')
+  const html = items[0]?.reason
+    ? group('Needs attention', items.filter(urgent)) +
+      group(
+        'To finish',
+        items.filter((item) => !urgent(item)),
+      )
+    : items.map(row).join('')
+  modal(title, '<div class="locations">' + (html || '<p>No references found.</p>') + '</div>')
 }
+function chooseEndpoint() {
+  const choices = flow.blocks.filter((b) =>
+    source ? b.kind !== 'entry' && !(source === flow.entry && b.kind) : b.kind !== 'end',
+  )
+  modal(
+    source ? 'Choose destination' : 'Choose source',
+    '<input type="text" aria-label="Filter blocks" placeholder="Filter blocks"><div class="locations">' +
+      choices
+        .map((b) =>
+          button(
+            'pick',
+            'crosshair',
+            definition(b).name + (b.ref ? ' · ' + context(flow, b).summary : ''),
+            'Choose block',
+            b.id,
+          ),
+        )
+        .join('') +
+      '</div>',
+  )
+  const input = dialog.querySelector('input')
+  input.oninput = () => {
+    for (const b of dialog.querySelectorAll('.locations button'))
+      b.hidden = !b.textContent.toLowerCase().includes(input.value.toLowerCase())
+  }
+  input.onkeydown = (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      dialog.querySelector('.locations button:not([hidden])')?.click()
+    }
+  }
+}
+function moveBy(dx, dy) {
+  revealSelection = !inspector.inert && selected.size === 1
+  commit(() => {
+    flow.view = { ...view }
+    for (const id of selected) {
+      const b = blockById(id)
+      if (b.kind) b.pinned = true
+      b.x += Math.round(dx)
+      b.y += Math.round(dy)
+    }
+  })
+  canvas.focus()
+}
+let letters = localStorage.getItem('letters') !== 'off'
 function shortcuts() {
   const rows = [
     ['Select', 'V'],
@@ -542,7 +1231,12 @@ function shortcuts() {
     ['Add a block', 'B / Double-click canvas'],
     ['Draw an arrow', 'C / Drag a port'],
     ['Select multiple', 'Shift + click / Drag a box'],
-    ['Edit selection', 'Enter'],
+    ['Select in Explorer', 'Shift + Enter'],
+    ['Extract selected steps', 'Enter on canvas'],
+    ['Follow blocks / arrows', '← → / ↑ ↓'],
+    ['Move selection', 'Drag inside frame / Shift + arrows'],
+    ['Open selection menu', 'Shift + F10'],
+    ['Edit or open selection', 'Enter'],
     ['Open flow', 'Double-click reference'],
     ['Go back', 'Alt + ←'],
     ['Zoom', 'Wheel / + / −'],
@@ -554,11 +1248,153 @@ function shortcuts() {
   ]
   modal(
     'Keyboard shortcuts',
-    rows.map(([label, key]) => `<div class="shortcut">${label}<kbd>${key}</kbd></div>`).join(''),
+    '<label><input type="checkbox" id="letters" ' +
+      (letters ? 'checked' : '') +
+      '> Single-key shortcuts</label>' +
+      rows.map(([label, key]) => `<div class="shortcut">${label}<kbd>${key}</kbd></div>`).join(''),
   )
+  $('#letters').onchange = (e) => {
+    letters = e.target.checked
+    localStorage.setItem('letters', letters ? 'on' : 'off')
+  }
 }
 
 const actions = {
+  recover: async () => {
+    try {
+      download(await request('recovery', { project }), '-draft')
+      toast('Draft downloaded. Import it as a separate project.')
+    } catch (error) {
+      toast(error.message)
+    }
+  },
+  follow: (id) => locate(flow.id, id, false),
+  editPath: (id) => edit(blockById(id)),
+  path: () => {
+    if (!firstArrow(flow)) return toast('Add the first block to read a path.')
+    closeInspector()
+    localStorage.setItem('reader', (pathPreference = 'path'))
+    setMode('select')
+    $('#read-path .path-item button')?.focus()
+  },
+  canvas: () => {
+    const fromPath = readingPath()
+    localStorage.setItem('reader', (pathPreference = 'canvas'))
+    displayPath()
+    revealSelection = true
+    if (fromPath && inspector.inert && (edge || selected.size === 1)) inspectSelection()
+    selection()
+    updateView()
+  },
+  read: () => {
+    if (readingPath()) actions.canvas()
+    const b = scene.find((b) => b.id === current()?.id) || scene.find((b) => b.id === focusedArrow()?.target)
+    const center = b || visibleView()
+    previousView = { ...view }
+    camera(centeredView({ x: center.x, y: center.y, zoom: Math.max(1, view.zoom) }))
+  },
+  viewMenu: (_, b) =>
+    popup(
+      b,
+      (readingPath()
+        ? button('canvas', 'workflow', 'Show canvas')
+        : button('path', 'list-tree', 'Read path') +
+          button('fit', 'scan', 'Fit all') +
+          button('read', 'zoom-in', 'Read selection') +
+          (previousView ? button('previous', 'undo-2', 'Previous view') : '') +
+          button('reset', 'crosshair', 'Reset zoom') +
+          button('map', 'panel-top-open', mapVisible ? 'Hide minimap' : 'Show minimap')) +
+        button('checks', 'circle-check', 'Checks') +
+        button('help', 'keyboard', 'Keyboard shortcuts'),
+    ),
+  previous: () => {
+    camera(previousView)
+    previousView = null
+  },
+  map: () => {
+    mapVisible = !mapVisible
+    updateView()
+  },
+  more: (_, b) => {
+    const item = current()
+    let html = button('read', 'zoom-in', 'Read selection')
+    if (item) {
+      if (!item.kind && selected.size === 1)
+        html += button(
+          'description',
+          'chevron-down',
+          item.expanded ? 'Collapse description' : 'Expand description',
+          'Toggle description',
+          item.id,
+        )
+      if (item.ref && selected.size === 1)
+        html +=
+          button('uses', 'link-2', 'Find all uses', 'Find all uses', item.ref) +
+          button('copy', 'copy', 'Make this use independent…')
+      else if (!item.kind && selected.size === 1) html += button('convert', 'layers', 'Convert to flow')
+      if (selected.size === 1 && item.kind !== 'end' && firstArrow(flow))
+        html += button(
+          'keyboardConnect',
+          'corner-down-right',
+          item.kind ? 'Choose first block' : 'Connect to…',
+        )
+      if (selected.size === 1) html += button('move', 'crosshair', 'Move…')
+    }
+    if (canRemove())
+      html +=
+        '<hr>' +
+        button('remove', 'trash-2', item?.ref && selected.size === 1 ? 'Remove this use' : 'Delete selection')
+    popup(b, html)
+  },
+  move: () => {
+    if (readingPath()) actions.canvas()
+    mode = 'move'
+    canvas.dataset.mode = mode
+    selection()
+    canvas.focus()
+  },
+  choose: chooseEndpoint,
+  keyboardConnect: () => {
+    actions.start()
+    chooseEndpoint()
+  },
+  pick: (id) => {
+    if (source) connect(source, id)
+    else {
+      source = id
+      selection()
+      chooseEndpoint()
+    }
+  },
+  keep: (id) =>
+    commit(() => {
+      delete flow.arrows.find((a) => a.id === id).auto
+    }),
+  openRef: (id) => openFlow(blockById(id).ref, id),
+  findArrow: (arg) => {
+    const [fid, id] = arg.split(':')
+    locate(fid)
+    actions.inspectArrow(id)
+    if (!readingPath()) actions.read()
+  },
+  clearSearch: () => {
+    $('#search').value = ''
+    tree()
+    $('#search').focus()
+  },
+  ancestors: (_, b) =>
+    popup(
+      b,
+      project.trail
+        .map((step, i) =>
+          i >= project.trail.findLastIndex((s) => !s.via) && i < project.trail.length - 1
+            ? button('crumb', 'layers', flows.get(step.flow).name, flows.get(step.flow).name, String(i))
+            : '',
+        )
+        .join(''),
+    ),
+
+  theme: toggleTheme,
   reload: () => location.reload(),
   retry: () => flush().catch(() => {}),
   projects: (_, b) =>
@@ -579,6 +1415,10 @@ const actions = {
         '<hr>' +
         button('new', 'plus', 'New project') +
         button('rename', 'pencil', 'Rename project') +
+        '<hr>' +
+        button('import', 'download', 'Import project…') +
+        button('export', 'upload', 'Export .flow') +
+        '<hr>' +
         button('delete', 'trash-2', 'Delete project'),
     ),
   switch: (arg) => {
@@ -601,13 +1441,25 @@ const actions = {
   export: () => transfer('export'),
   undo: () => history(undo, redo),
   redo: () => history(redo, undo),
-  toggle: () => document.body.classList.toggle(matchMedia('(max-width:760px)').matches ? 'show' : 'hide'),
+  toggle: () => {
+    frame.toggle($('header [data-action=toggle]').getAttribute('aria-expanded') !== 'true')
+    resizeView()
+  },
   expand: (arg) => {
     if (collapsed.has(arg)) collapsed.delete(arg)
     else collapsed.add(arg)
     tree()
   },
-  visit: (arg) => locate(arg),
+  visit: (arg) => {
+    if (arg === flow.id && caller()) {
+      project.trail.at(-1).view = readingPath() ? flow.view : { ...view }
+      project.trail.push({ flow: arg, via: null, view: null })
+      clearSelection()
+      changed()
+      render()
+    }
+    locate(arg)
+  },
   locate: (arg) => locate(...arg.split(':')),
   crumb: (arg) => back(+arg),
   back: () => back(project.trail.length - 2),
@@ -616,15 +1468,26 @@ const actions = {
   flowMenu: (arg, b) =>
     popup(
       b,
-      button('editFlow', 'pencil', 'Edit flow', 'Edit flow', arg) +
+      '<h3>' +
+        plural(flows.get(arg).blocks.length, 'block') +
+        ' · ' +
+        plural(flows.get(arg).arrows.length, 'arrow') +
+        '</h3>' +
+        button(
+          'editFlow',
+          'pencil',
+          arg === project.main ? 'Edit flow' : 'Edit shared details',
+          'Edit flow',
+          arg,
+        ) +
         button('uses', 'link-2', 'Find all uses', 'Find all uses', arg) +
         (arg === project.main
           ? ''
           : button('reference', 'plus', 'Insert on canvas', 'Insert on canvas', arg) +
-            button('deleteFlow', 'trash-2', 'Delete flow', 'Delete flow', arg)),
+            button('deleteFlow', 'trash-2', 'Delete shared flow', 'Delete shared flow', arg)),
     ),
   editFlow: (arg) => edit(flows.get(arg)),
-  uses: (arg) => showLocations('Uses of ' + flows.get(arg).name, uses(project, arg)),
+  uses: (arg) => showLocations(usesText(flows.get(arg)) + ' of ' + flows.get(arg).name, uses(project, arg)),
   deleteFlow: (arg) => {
     const refs = uses(project, arg).filter((item) => item.flow.id !== arg)
     if (refs.length) return showLocations('Remove these references first', refs)
@@ -663,24 +1526,66 @@ const actions = {
   insert: (_, b) =>
     popup(
       b,
-      '<h3>Insert flow</h3>' +
+      '<h3>Use a shared flow</h3><p>Each use links to the same definition.</p>' +
         project.flows
           .filter((f) => f.id !== project.main)
           .map((f) => button('reference', 'layers', f.name, f.name, f.id))
           .join('') +
-        button('createInsert', 'plus', 'New reusable flow'),
+        button('createInsert', 'plus', 'Create and insert flow…'),
     ),
   reference: (arg) => commit(() => place({ ref: arg })),
   minus: () => zoom(view.zoom / 1.2),
   plus: () => zoom(view.zoom * 1.2),
   reset: () => zoom(1),
-  fit: () => camera(fit(flow.blocks)),
+  fit: () => {
+    if (readingPath()) actions.canvas()
+    previousView = { ...view }
+    camera(centeredView(fit(scene, canvas, true)))
+  },
+  closeInspector: () => {
+    closeInspector()
+    if (readingPath()) $('#read-path .path-item button')?.focus()
+    else canvas.focus({ preventScroll: true })
+  },
+  inspectArrow: (arg) => {
+    clearSelection()
+    edge = arg
+    revealSelection = true
+    setMode('select')
+    inspectSelection()
+  },
+  description: (arg) => {
+    const b = blockById(arg)
+    if (b.expanded) delete b.expanded
+    else b.expanded = true
+    changed()
+    layoutFlow()
+    selection()
+    updateView()
+    const control = $(`[data-block="${arg}"] .disclosure`)
+    control.focus({ preventScroll: true })
+    const body = control.closest('.node').querySelector('.inline-description')
+    if (b.expanded) {
+      const room = canvas.getBoundingClientRect().bottom - 90
+      const overflow = body.getBoundingClientRect().bottom - room
+      if (overflow > 0)
+        camera({
+          ...view,
+          y:
+            view.y +
+            Math.min(
+              overflow,
+              Math.max(0, control.getBoundingClientRect().top - canvas.getBoundingClientRect().top - 60),
+            ) /
+              view.zoom,
+        })
+    }
+  },
   edit: () => edit(),
   inside: (_, b) => {
     const item = blockById(b.closest('.node').dataset.block)
     openFlow(item.ref, item.id)
   },
-  entry: () => commit(() => (flow.entry = current().id)),
   remove,
   convert: () => commit(() => convert(project, current())),
   copy: () => {
@@ -688,92 +1593,243 @@ const actions = {
     modal(
       'Make independent copy',
       nameField((definition(b).name + ' copy').slice(0, 200)) +
-        '<p>Only this reference will use the new flow and its copied subflows.</p>',
+        '<p>Copy ' +
+        esc(definition(b).name) +
+        ' and its nested flows for ' +
+        esc(context(flow, b).branch) +
+        '. Other uses keep the original.</p>',
       'Make copy',
       (data) => commit(() => independent(project, b, data.name)),
     )
   },
   extract: () => {
-    if (!extractionEntry(flow, selected)) return toast('Choose blocks with a single incoming destination.')
-    details('Extract reusable flow', { name: '', icon: 'layers' }, 'Extract', (data) =>
-      commit(() => {
-        const ref = extract(project, flow, selected, data)
-        selected = new Set([ref.id])
-      }),
+    if (!extractionEntry(flow, selected)) {
+      for (const a of flow.arrows) {
+        if (!selected.has(a.source) && selected.has(a.target))
+          $(`[data-block="${a.target}"]`).classList.add('invalid')
+      }
+      return toast(
+        'Incoming arrows must reach one selected step. Include their common source or select fewer steps.',
+      )
+    }
+    details(
+      'Extract reusable flow',
+      { name: '', icon: 'box' },
+      'Extract',
+      (data) =>
+        commit(() => {
+          const ref = extract(project, flow, selected, data)
+          selected = new Set([ref.id])
+        }),
+      '<p>' +
+        plural(selected.size, 'step') +
+        ' · Starts with ' +
+        esc(definition(blockById(extractionEntry(flow, selected))).name) +
+        ' · ' +
+        plural(
+          flow.arrows.filter((a) => selected.has(a.source) && !selected.has(a.target)).length,
+          'outgoing arrow',
+        ) +
+        '</p>' +
+        scope(flow),
     )
   },
   close: () => dialog.close(),
 }
 document.addEventListener('pointerdown', (e) => {
-  if (!menu.contains(e.target)) menu.hidden = true
+  if (!menu.contains(e.target)) dismissMenu()
 })
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-action]')
   if (!b || b.disabled || busy || (!project && b.dataset.action !== 'reload')) return
   e.preventDefault()
-  menu.hidden = true
+  dismissMenu(true)
+  if (dialog.open && b.dataset.action === 'uses') {
+    const info = dialog.querySelector('.inline-uses')
+    if (info) {
+      info.remove()
+      return
+    }
+    b.closest('.scope').insertAdjacentHTML(
+      'afterend',
+      '<div class="inline-uses">' +
+        uses(project, b.dataset.arg)
+          .map(({ flow: f, block }) => '<p>' + esc(f.name + ' · ' + context(f, block).summary) + '</p>')
+          .join('') +
+        '</div>',
+    )
+    return
+  }
   if (dialog.open) dialog.close()
-  actions[b.dataset.action](b.dataset.arg, b)
+  if (b.dataset.action === 'locate' && e.shiftKey && b.closest('#tree')) {
+    const [fid, id] = b.dataset.arg.split(':')
+    if (fid === flow.id && !blockById(id).kind) {
+      if (readingPath()) actions.canvas()
+      if (current()?.kind) clearSelection()
+      edge = null
+      if (selected.has(id)) selected.delete(id)
+      else selected.add(id)
+      selection()
+      return
+    }
+  }
+  if (b.dataset.action === 'connect' && e.detail === 0 && selected.size === 1 && current().kind !== 'end')
+    actions.start()
+  else actions[b.dataset.action](b.dataset.arg, b)
+  if (b.dataset.action === 'connect' || b.dataset.action === 'start') $('#hint button')?.focus()
+  if (b.dataset.action === 'openRef' || b.dataset.action === 'inside' || b.dataset.action === 'back') {
+    const target = readingPath() ? $('#read-path .path-item button') : canvas
+    target?.focus({ preventScroll: true })
+  }
 })
 $('#search').oninput = tree
 
 function worldPoint(e) {
   const rect = canvas.getBoundingClientRect()
+  const center = origin()
   return {
-    x: view.x + (e.clientX - rect.left - rect.width / 2) / view.zoom,
-    y: view.y + (e.clientY - rect.top - rect.height / 2) / view.zoom,
+    x: view.x + (e.clientX - rect.left - center.x) / view.zoom,
+    y: view.y + (e.clientY - rect.top - center.y) / view.zoom,
   }
 }
 function connect(from, to) {
-  const arrow = makeArrow(from, to)
-  commit(() => {
-    flow.arrows.push(arrow)
-    clearSelection()
-    edge = arrow.id
-  })
-  edit()
+  if (blockById(from).kind === 'end' || to === flow.entry || (from === flow.entry && blockById(to).kind)) {
+    setMode('select')
+    return toast('Connect Entry to a step, or a step to End.')
+  }
+  const apply = (data) =>
+    commit(() => {
+      const arrow = connectBlocks(flow, from, to)
+      if (data) {
+        arrow.label = data.label
+        if (data.description) arrow.description = data.description
+      }
+      clearSelection()
+      edge = arrow.id
+    })
+  if (from === flow.entry) return apply()
+  setMode('select')
+  const a = scene.find((b) => b.id === from),
+    b = scene.find((b) => b.id === to)
+  $('#draft').setAttribute('d', a === b ? `M${a.x} ${a.y}h150v-95h-150Z` : `M${a.x} ${a.y} L${b.x} ${b.y}`)
+  const replaces = flow.arrows.some((a) => a.source === from && a.auto)
+  modal(
+    'Add arrow',
+    scope(flow) +
+      '<p>' +
+      esc(definition(blockById(from)).name + ' → ' + definition(blockById(to)).name) +
+      '</p>' +
+      (replaces ? '<p>This replaces the automatic exit to End.</p>' : '') +
+      '<label>Condition (optional)<input type="text" name="label" placeholder="When does this happen? For example, File is valid"></label><label>Description<textarea name="description" rows="2"></textarea></label>',
+    'Add arrow',
+    apply,
+  )
+  dialog.addEventListener('close', () => $('#draft')?.removeAttribute('d'), { once: true })
+}
+canvas.addEventListener('pointerover', (e) => {
+  if (view.zoom >= 0.9 || drag) return
+  const node = e.target.closest('[data-block]')
+  const arrow = e.target.closest('[data-edge]')
+  if (node) showPreview(definition(blockById(node.dataset.block)).name)
+  else if (arrow) showPreview(arrowName(flow.arrows.find((a) => a.id === arrow.dataset.edge)))
+  else showPreview()
+})
+canvas.addEventListener('pointerleave', () => showPreview())
+canvas.addEventListener('focusin', (e) => {
+  const node = e.target.closest('[data-block]')
+  if (!node) return
+  const b = scene.find((b) => b.id === node.dataset.block)
+  if (!b) return
+  const rect = e.target.getBoundingClientRect(),
+    area = canvas.getBoundingClientRect()
+  if (
+    rect.left < area.left + 4 ||
+    rect.right > area.right - 4 ||
+    rect.top < area.top + 64 ||
+    rect.bottom > area.bottom - 110
+  ) {
+    canvas.scrollTop = canvas.scrollLeft = 0
+    view = centeredView({ x: b.x, y: b.y, zoom: view.zoom })
+    updateView()
+  }
+  if (view.zoom < 0.9) showPreview(definition(b).name)
+})
+function pointerStart(e) {
+  return { x: e.clientX, y: e.clientY, point: worldPoint(e), view: { ...view }, pointer: e.pointerId }
+}
+$('#selection').onpointerdown = (e) => {
+  if (drag || e.button !== 0 || !e.target.closest('[data-action=move]')) return
+  drag = { ...pointerStart(e), type: 'move' }
 }
 canvas.onpointerdown = (e) => {
+  canvas.classList.add('pointer')
   if (e.target.closest('button') || e.button > 1 || drag || !flow) return
+  if (mode === 'move') {
+    const pos = worldPoint(e)
+    const anchor = selected.size > 1 ? selectionBounds() : current()
+    moveBy(pos.x - anchor.x, pos.y - anchor.y)
+    return
+  }
+  clearTimeout(inspectionTimer)
+  const additive = e.shiftKey || e.ctrlKey || e.metaKey
+  if (
+    mode === 'select' &&
+    !space &&
+    !additive &&
+    e.button === 0 &&
+    e.target.closest('.inline-description') &&
+    !e.target.closest('.multiple .node.selected')
+  ) {
+    edge = null
+    selected = new Set([e.target.closest('.node').dataset.block])
+    selection()
+    queueInspection()
+    return
+  }
   e.preventDefault()
   canvas.focus({ preventScroll: true })
   const node = e.target.closest('.node'),
-    bid = node?.dataset.block
+    bid = node?.dataset.block,
+    kind = bid && blockById(bid).kind
   const arrow = e.target.closest('[data-edge]')
-  const start = { x: e.clientX, y: e.clientY, point: worldPoint(e), view: { ...view }, pointer: e.pointerId }
+  const start = pointerStart(e)
   if (space || mode === 'hand' || e.button === 1) {
     drag = { ...start, type: 'pan' }
     canvas.classList.add('panning')
+  } else if (e.target.id === 'group-frame' && !additive) {
+    drag = { ...start, type: 'move' }
   } else if (mode === 'connect' && bid && source) {
     return connect(source, bid)
-  } else if (bid && (e.target.closest('.port') || mode === 'connect')) {
+  } else if (kind === 'end' && mode === 'connect') {
+    return toast('Choose a starting block. End only accepts incoming arrows.')
+  } else if (bid && kind !== 'end' && (e.target.closest('.port') || mode === 'connect')) {
     clearSelection()
     source = bid
     drag = { ...start, type: 'arrow' }
     selection()
   } else if (bid) {
     edge = null
-    if (e.shiftKey || e.ctrlKey || e.metaKey) {
-      if (selected.has(bid)) selected.delete(bid)
+    if (kind || current()?.kind) selected = new Set([bid])
+    else if (additive) {
+      // A modifier-click removes a member. Dragging it keeps the group intact.
+      if (selected.has(bid)) start.toggleOff = bid
       else selected.add(bid)
     } else if (!selected.has(bid)) selected = new Set([bid])
     selection()
-    if (selected.has(bid)) {
-      const origins = flow.blocks.filter((b) => selected.has(b.id)).map((b) => ({ b, x: b.x, y: b.y }))
-      drag = { ...start, type: 'move', origins }
-    }
+    drag = { ...start, type: 'move' }
   } else if (arrow) {
     // Keep the target mounted for the browser's double-click event.
-    if (edge === arrow.dataset.edge) return
+    if (edge === arrow.dataset.edge) return queueInspection()
     clearSelection()
     edge = arrow.dataset.edge
     setMode('select')
+    queueInspection()
   } else {
     if (mode === 'connect') {
       setMode('select')
       return
     }
-    if (!e.shiftKey) clearSelection()
+    if (!additive || current()?.kind) clearSelection()
     drag = { ...start, type: 'box', before: new Set(selected) }
     selection()
   }
@@ -788,18 +1844,26 @@ window.addEventListener('pointermove', (e) => {
     camera({ ...view, x: drag.view.x - dx / view.zoom, y: drag.view.y - dy / view.zoom })
   } else if (drag.type === 'move') {
     if (!drag.moved) {
-      snapshot()
-      flow.view = { ...view }
+      canvas.setPointerCapture(e.pointerId)
+      canvas.classList.add('moving')
       $('#selection').hidden = true
+      $('#preview').hidden = true
     }
-    for (const orig of drag.origins) {
-      const b = orig.b
-      b.x = Math.round(orig.x + dx / view.zoom)
-      b.y = Math.round(orig.y + dy / view.zoom)
-      $(`[data-block="${b.id}"]`).style.cssText = locationStyle(b.x, b.y)
-    }
-    wires(flow, edge)
-    minimap(flow.blocks, view, canvas)
+    // Preview on copies. The project, autosave and undo see only the drop.
+    drag.dx = Math.round(dx / drag.view.zoom)
+    drag.dy = Math.round(dy / drag.view.zoom)
+    const blocks = flow.blocks.map((b) => {
+      if (!selected.has(b.id)) return b.kind ? { ...b } : b
+      const copy = { ...b, x: b.x + drag.dx, y: b.y + drag.dy }
+      if (b.kind) copy.pinned = true
+      return copy
+    })
+    positionTerminals(flow, blocks)
+    scene = layoutCards({ ...flow, blocks })
+    drawWires()
+    highlight()
+    positionSelection()
+    if (mapVisible) minimap(scene, visibleView(), canvas)
   } else if (drag.type === 'arrow') {
     $('#draft').setAttribute('d', `M${drag.point.x} ${drag.point.y} L${x} ${y}`)
   } else {
@@ -810,11 +1874,12 @@ window.addEventListener('pointermove', (e) => {
       locationStyle(Math.min(e.clientX, drag.x) - rect.left, Math.min(e.clientY, drag.y) - rect.top) +
       `;width:${Math.abs(dx)}px;height:${Math.abs(dy)}px`
     selected = new Set(drag.before)
-    for (const b of flow.blocks) {
+    for (const b of scene) {
+      if (b.kind) continue
       if (
         b.x + W / 2 >= Math.min(x, drag.point.x) &&
         b.x - W / 2 <= Math.max(x, drag.point.x) &&
-        b.y + H / 2 >= Math.min(y, drag.point.y) &&
+        b.y + H / 2 + b.extra >= Math.min(y, drag.point.y) &&
         b.y - H / 2 <= Math.max(y, drag.point.y)
       )
         selected.add(b.id)
@@ -825,14 +1890,24 @@ window.addEventListener('pointermove', (e) => {
   drag.moved = true
 })
 function endDrag(e) {
-  if (!drag) return
-  const { type, moved } = drag
+  if (!drag || (e && drag.pointer !== e.pointerId)) return
+  const { type, moved, dx, dy, toggleOff, pointer } = drag
   drag = null
-  canvas.classList.remove('panning')
+  if (canvas.hasPointerCapture(pointer)) canvas.releasePointerCapture(pointer)
+  canvas.classList.remove('panning', 'moving')
   $('#marquee').hidden = true
   if (type === 'move' && moved) {
-    changed()
-    render()
+    if (e?.type === 'pointerup' && (dx || dy)) moveBy(dx, dy)
+    else {
+      scene = layoutCards(flow)
+      selection()
+      updateView()
+    }
+  } else if (type === 'move' && e?.type === 'pointerup') {
+    if (toggleOff) {
+      selected.delete(toggleOff)
+      selection()
+    } else if (selected.size === 1) queueInspection()
   } else if (type === 'arrow') {
     const target =
       e?.type === 'pointerup' && document.elementFromPoint(e.clientX, e.clientY)?.closest('.node')
@@ -861,6 +1936,8 @@ canvas.ondblclick = (e) => {
 canvas.addEventListener(
   'wheel',
   (e) => {
+    const text = e.target.closest('.inline-description')
+    if (text && text.scrollHeight > text.clientHeight && !e.ctrlKey) return
     e.preventDefault()
     if (drag || !flow) return
     zoom(view.zoom * Math.exp(-clamp(e.deltaY, -120, 120) * 0.0018), worldPoint(e))
@@ -869,7 +1946,33 @@ canvas.addEventListener(
 )
 
 document.addEventListener('keydown', (e) => {
+  canvas.classList.remove('pointer')
+  if (dialog.open && e.key === 'Escape' && $('#picker:not([hidden])')) {
+    e.preventDefault()
+    $('#change-op').click()
+    return
+  }
+  if (drag?.type === 'move' && e.key === 'Escape') {
+    e.preventDefault()
+    endDrag()
+    return
+  }
   if (busy || dialog.open || !project || drag) return
+  if (!menu.hidden) {
+    const choices = [...menu.querySelectorAll('button')]
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      dismissMenu(true)
+    }
+    if (['ArrowDown', 'ArrowUp'].includes(e.key)) {
+      e.preventDefault()
+      choices[
+        (choices.indexOf(e.target) + (e.key === 'ArrowDown' ? 1 : -1) + choices.length) % choices.length
+      ].focus()
+    }
+    if (e.key === 'Tab') dismissMenu(true)
+    return
+  }
   if (e.target.matches('input,textarea')) {
     if (e.key === 'Escape') {
       $('#search').value = ''
@@ -892,17 +1995,81 @@ document.addEventListener('keydown', (e) => {
     return
   }
   if (e.altKey) return
-  if (k === 'enter' && e.target.closest('button')) return
+  if (e.target === canvas && e.key === 'Tab' && e.shiftKey === false && !inspector.inert) {
+    e.preventDefault()
+    $('#inspector [data-action=more]').focus()
+    return
+  }
+  if (!letters && k.length === 1 && k !== ' ') return
+  if (k === 'backspace' || k === 'delete') {
+    if (!e.target.closest('#canvas,#inspector,#selection,#tree,#read-path') && e.target !== document.body)
+      return
+  }
+  if (e.target === canvas && e.key.startsWith('Arrow')) {
+    e.preventDefault()
+    const dx = Number(k === 'arrowright') - Number(k === 'arrowleft'),
+      dy = Number(k === 'arrowdown') - Number(k === 'arrowup')
+    if (e.shiftKey && selected.size) {
+      moveBy(dx * 10, dy * 10)
+      return
+    }
+    const a = focusedArrow()
+    if (mode === 'connect' || mode === 'move') return
+    if (a && dx) locate(flow.id, dx > 0 ? a.target : a.source)
+    else if (!current() && !a) locate(flow.id, flow.entry)
+    else {
+      const b = current() || blockById(a.source)
+      const { incoming, outgoing } = connections(flow).get(b.id)
+      const options = dx < 0 ? incoming : outgoing
+      const base = options.indexOf(a)
+      const next =
+        options[
+          base < 0
+            ? dy === -1
+              ? options.length - 1
+              : 0
+            : (base + (dy || 1) + options.length) % options.length
+        ]
+      if (next) {
+        actions.inspectArrow(next.id)
+        $('#status').textContent = arrowName(next)
+      }
+    }
+    canvas.focus({ preventScroll: true })
+    return
+  }
+  if (k === 'f10' && e.shiftKey && (edge || current()) && (!inspector.inert || !$('#selection').hidden)) {
+    e.preventDefault()
+    actions.more(
+      '',
+      inspector.inert ? $('#selection [data-action=more]') : $('#inspector [data-action=more]'),
+    )
+    return
+  }
+  if (e.shiftKey && k === 'enter' && e.target.closest('#tree [data-action=locate]')) {
+    e.preventDefault()
+    e.target.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))
+    return
+  }
+  if ((k === 'enter' || k === ' ') && e.target.closest('button')) return
   const fn = {
     v: actions.select,
     h: actions.hand,
-    c: actions.connect,
+    c: () => {
+      if (selected.size === 1 && current().kind !== 'end') actions.start()
+      else actions.connect()
+      $('#hint button').focus()
+    },
     b: actions.add,
     f: actions.fit,
     delete: remove,
     backspace: remove,
     enter: () => {
-      if (edge || selected.size === 1) edit()
+      if (selected.size > 1) return actions.extract()
+      if (current()?.ref) {
+        actions.openRef(current().id)
+        canvas.focus({ preventScroll: true })
+      } else if (edge || selected.size === 1) edit()
     },
     '+': actions.plus,
     '=': actions.plus,
@@ -910,8 +2077,7 @@ document.addEventListener('keydown', (e) => {
     0: actions.reset,
     '?': shortcuts,
     '/': () => {
-      document.body.classList.remove('hide')
-      document.body.classList.add('show')
+      frame.toggle(true)
       $('#search').focus()
     },
     ' ': () => {
@@ -919,7 +2085,10 @@ document.addEventListener('keydown', (e) => {
       canvas.classList.add('space')
     },
     escape: () => {
-      menu.hidden = true
+      if (document.body.classList.contains('show')) {
+        frame.toggle(false)
+        return
+      }
       clearSelection()
       setMode('select')
     },

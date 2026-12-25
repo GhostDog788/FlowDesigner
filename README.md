@@ -1,6 +1,7 @@
 # Flow Designer
 
 Flow Designer is a local browser editor for the hierarchical flowcharts described in [the design brief](flow-designer.mdx). Each project has a main flow and a library of reusable flows.
+See the [issue log](ISSUES.md) for reported problems, screenshots, and fixes.
 
 ## Start on Windows or Linux
 
@@ -16,28 +17,63 @@ The Python 3.11+ server uses the standard library and listens on the local machi
 
 ## Try the editor
 
-A new database opens **CSV Processor**. Open the upper **Read CSV** reference and edit **Check columns**. Return with the back arrow and open the lower **Read CSV**. Both references show the edit, while each keeps its own position and outgoing arrow. Use the project name in the header to create a blank project or switch between projects.
+A new database opens **CSV Processor**. Select the lower **Read CSV** block. Properties identifies the **Import** branch and shows **File is valid → Save records**. Select **2 uses** to compare the **Preview** branch. Both placements share the steps inside Read CSV. Each has its own position and outgoing arrows.
 
-- Double-click empty space to place a block. The first block is the entry point. Select another block and use its play icon to change the entry point.
-- Drag a connection point onto a block, or press **C** and pick the source and destination. Arrow labels are optional free text. Select an arrow to edit its label or delete it.
-- Select a block to edit it or convert it into a reusable flow. **Flow** in the bottom toolbar inserts a reference. The plus next to **Reusable flows** creates a standalone definition.
-- Shift-click blocks or drag a selection box and choose **Extract flow**. All incoming arrows must lead to a single entry block. Outgoing labels stay with the caller. Select a reference and use the copy icon to make an independent copy including its nested definitions.
-- Use **/** to search. The flow options menu lists all uses. The checks at the bottom of Explorer flag missing block descriptions, empty or unused flows, unreachable blocks, and recursive references.
-- Hold Space and drag to pan, use the wheel to zoom, and press **F** to fit. Use **?** for keyboard shortcuts.
+### Read a flow
+
+- A blue frame marks a block. A purple frame and ↗ mark a reusable flow. Click the left chevron to expand a description in place. Each placement expands independently.
+- **Open flow** enters the selected use. The header shows how you got there. The return link shows what follows in the parent. Use Back or Alt + ← to return to the same placement. Opening a definition directly from **Explorer** starts a separate breadcrumb trail.
+- In **Properties**, select a destination to follow it or use the small arrow beside it to inspect the full condition and description. Hover or focus a connection to highlight its route. Press Escape to dismiss the panel.
+- Press **/** to search block names, descriptions and branch conditions. **Checks** lists unreachable steps, recursive references, missing descriptions and empty or unused flows.
+- Hold Space and drag to pan. Zoom with the wheel or reset to 100% with the percentage button. **Fit all** (F) shows the whole diagram. At low zoom, select a step and choose **Read**. The view menu (…) includes **Previous view**, a minimap and **Read path**.
+- On screens narrower than 600 pixels, populated flows start in **Path**. Follow conditions one step at a time. Tap the current step name to open Properties. Switch to **Canvas** to rearrange blocks. Switching views preserves the saved diagram layout.
+- Toggle **Explorer** in the header. Drag either panel divider to resize it, or use the arrow keys while the divider has focus. Hold Shift for larger steps. Double-click or press Enter to reset. On narrow screens, resize Properties from its top edge. Use the moon or sun in the header to switch themes.
+
+### Build and edit
+
+- Choose **Add block** or double-click empty space. Use **Change** beside the operation to browse the 24 choices. Hover over a choice or use the arrow keys for an explanation.
+- Entry connects to the first step automatically. Select Entry and **Choose first block** to change it. Move Entry or End to fix its position.
+- Drag a connection point onto a block, or choose **Connect** and click two blocks. In **Add arrow**, the condition and description are optional. Cancel or Escape discards the draft. Connecting Entry changes the first step immediately.
+- A step without an outgoing arrow connects to End automatically. Before adding a different branch, choose **Keep this exit** in Properties if both paths should remain. Giving the exit a condition or description also keeps it.
+- **Use flow** inserts a reference. The plus beside **Reusable flows** in Explorer creates a standalone definition. Select a regular block and choose **More actions → Convert to flow** to reuse it.
+- Editing a shared definition changes all its uses. To change Import alone, select its Read CSV placement and choose **More actions → Make this use independent…**. This copies the nested definitions too.
+- Shift-click blocks or drag a box around them. Drag a selected block, the shaded space between blocks or the **Move** handle to move them together. Press Escape during the drag to cancel. One Undo restores the whole group.
+- Choose **Extract…** to turn a selection into a reusable flow. All incoming arrows must reach one selected step. Outgoing labels stay with the caller.
+
+### Work without dragging
+
+Focus the canvas and use ← or → to move between blocks and connections. Use ↑ or ↓ to cycle through outgoing choices. Enter opens a reference or edits a regular block or arrow. Press Shift + F10 for the selection menu. **Connect to…** opens a searchable destination list. Press **C** then Enter to choose endpoints from the keyboard.
+
+Use Shift + Enter on steps in Explorer to select several. On the canvas, use Shift + arrow keys to move the selection or Enter to extract several selected steps. For a group, click **Move** and then click where the center of the selection should go. For a single block, choose **More actions → Move…**. Open **Keyboard shortcuts** from the view menu or press **?** to review or disable single-key shortcuts.
+
+## Choosing an operation
+
+Choose the icon that describes the main result of the step. For example, opening a CSV uses **Disk file**, parsing its rows uses **Transform**, checking its columns uses **Validation**, and saving records uses **App storage**.
+
+| Group | When to use each operation |
+| --- | --- |
+| Interaction | **User input** asks for a response. **Display** presents information on screen. **Messaging** delivers a notification or message. **Command line** handles shell commands. |
+| Resources | **Disk file** handles files and folders. **App storage** handles persistent records. **Network** communicates with a service. **Device** controls hardware. |
+| Data | **Search** finds matching items. **Transform** converts formats. **Calculation** produces a numeric result. **Validation** checks data against rules. |
+| Flow control | **Decision** selects a path. **Repeat** runs steps again. **Wait** pauses execution. **Event** sends or handles a trigger. |
+| Runtime | **Settings** configures the app. **State** tracks temporary values. **Coordination** synchronizes tasks. **Lifecycle** initializes or shuts down a component. |
+| Support | **Access control** checks identity or permissions. **Recovery** responds to failures. **Logging** records diagnostics. **General** marks a step whose purpose is still undecided. |
+
+Older projects display **Data file** as **Disk file** and **Batch** as **Repeat**. The editor accepts both previous icon IDs when importing an archive.
 
 ## Move the whole workspace
 
-All saved data lives in **`data/designer.sqlite3`** relative to the repository. It includes all projects, the active project, shared definitions, connections, positions, navigation paths and saved canvas views. Undo history, selection, open menus and search text are temporary.
+The workspace lives in **`data/designer.sqlite3`** relative to the repository. It includes all projects, the active project, shared definitions, connections, positions, expanded descriptions, navigation paths and saved canvas views. Theme and panel sizes are workspace preferences shared across projects and excluded from .flow exports. The browser remembers the Path or Canvas choice, desktop Explorer visibility and single-key shortcut preference. Undo history, selection, open menus and search text are temporary.
 
-1. Wait for **Saved**, close the browser tab, and stop the server before copying the database. SQLite may create a temporary journal during writes.
+1. Changes save automatically in the background. If a save fails, use **Retry**. Close the browser tab and stop the server before copying the database. If the browser warns of unsaved changes, stay on the page until the save completes. SQLite may create a temporary journal during writes.
 2. On the new machine, clone or copy the source. Create `data` and put the file at `data/designer.sqlite3`. If you already launched the app there, stop it first and back up any existing database before replacing it.
 3. Run `uv run designer.py` and open the local URL. The app creates the sample workspace only when it needs to initialize an empty database.
 
-Use one editing tab per project. If two tabs edit the same revision, the server rejects the stale save to protect the newer version.
+Use one editing tab per project. If two tabs edit the same revision, the server rejects the stale save to protect the newer version. Choose **Download draft** before **Reload saved version** to keep your unsaved edits. The draft download requires the local server to be reachable. Import the draft as a separate project to compare versions.
 
 ## Move one project
 
-**Export** writes the active project to a single `.flow` file. **Import** validates the file and opens it as a new project, leaving the original intact. Projects with identical names are separate.
+Open the project name in the header to create or switch projects. **Export .flow** writes the active project to a single `.flow` file. **Import project…** validates the file and opens it as a new project, leaving the original intact. Projects with identical names are separate.
 
 The version 1 format is a ZIP archive containing only UTF-8 JSON files. For the included example the hierarchy is
 
@@ -47,13 +83,17 @@ flows/main/flow.json
 flows/csv/flow.json
 ```
 
-The manifest holds the format version, project name, main flow ID, ordered definition IDs, and navigation trail. Each definition owns its name, description, icon, entry block, blocks, arrows and canvas view. A reference stores its own block ID and position plus a definition ID. Each definition appears once even if used repeatedly or recursively. IDs are independent of machine paths. The project size limit is 32 MiB of expanded JSON. Imports are read in memory.
+The manifest holds the format version, project name, main flow ID, ordered definition IDs, and navigation trail. Each definition owns its name, description, icon, entry block, blocks, arrows and canvas view. A reference stores its own block ID and position plus a definition ID. Entry and End blocks have a `kind` field and can store a `pinned` position. Automatic End arrows have `auto` set to true. When the editor opens an older project, it adds these blocks and connects Entry to the previous starting block. Atomic blocks and references can store an optional `expanded` flag. Arrows may include a `description` alongside their label. Each definition appears once even if used repeatedly or recursively. IDs are independent of machine paths. The project size limit is 32 MiB of expanded JSON. Imports are read in memory.
 
 ## Tests
 
 Run `uv run python -m unittest discover -s tests -v` to test archive round trips, validation, revision conflicts, and restoring from one SQLite file. Tests use temporary databases.
 
 The optional browser regression test uses Chromium through Playwright. Install the test browser once with `uv run --with playwright python -m playwright install chromium`, then run `uv run --with playwright python -m tests.browser`.
+
+Run `uv run --with playwright python -m tests.reading` for branch navigation, keyboard editing, responsive layouts, draft recovery and a 30-step diagram with a library of 200 additional definitions. For Firefox, install it with `uv run --with playwright python -m playwright install firefox` and run `uv run --with playwright python -m tests.reading firefox`.
+
+To stress-test the arrow router alone, run `node tests/routing.mjs` with Node.js 22 or later. It checks arrow direction, card clearance, parallel paths, loops, narrow gaps and obstacle changes during a drag. The application itself does not require Node.js.
 
 ## Bundled assets
 

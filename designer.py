@@ -55,19 +55,35 @@ def initialize(path):
                    id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
                    revision INTEGER NOT NULL DEFAULT 1, body BLOB NOT NULL)""")
         db.execute("CREATE TABLE IF NOT EXISTS workspace(active INTEGER)")
+        if not any(
+            row[1] == "theme" for row in db.execute("PRAGMA table_info(workspace)")
+        ):
+            db.execute(
+                "ALTER TABLE workspace ADD COLUMN theme TEXT NOT NULL DEFAULT 'light'"
+            )
+        db.execute("""CREATE TABLE IF NOT EXISTS panel_sizes(
+                   name TEXT PRIMARY KEY, pixels INTEGER NOT NULL)""")
         if not db.execute("SELECT active FROM workspace").fetchone():
-            db.execute("INSERT INTO workspace VALUES(NULL)")
+            db.execute("INSERT INTO workspace(active) VALUES(NULL)")
             insert(db, example())
 
 
 def workspace(db):
-    key, rev, body = db.execute("""SELECT id, revision, body FROM projects
+    key, rev, body, theme = db.execute("""SELECT id, revision, body, theme FROM projects
                                   JOIN workspace ON active=id""").fetchone()
     projects = [
         {"id": i, "name": n}
         for i, n in db.execute("SELECT id, name FROM projects ORDER BY id DESC")
     ]
-    return {"id": key, "revision": rev, "project": decode(body), "projects": projects}
+    panels = dict(db.execute("SELECT name, pixels FROM panel_sizes"))
+    return {
+        "id": key,
+        "revision": rev,
+        "project": decode(body),
+        "projects": projects,
+        "panels": panels,
+        "theme": theme,
+    }
 
 
 def api(db, route, body):
@@ -80,6 +96,28 @@ def api(db, route, body):
     args = decode(body)
     if not isinstance(args, dict):
         raise Invalid("Expected a JSON object.")
+    if route == "/api/recovery":
+        # Package the unsaved browser draft without touching the stored revision.
+        return export_project(args.get("project"))
+    if route == "/api/theme":
+        theme = args.get("theme")
+        if theme not in ("light", "dark"):
+            raise Invalid("Unknown theme.")
+        db.execute("UPDATE workspace SET theme=?", (theme,))
+        return {"theme": theme}
+    if route == "/api/panel":
+        name, pixels = args.get("name"), args.get("pixels")
+        if name not in ("explorer", "properties", "bottom") or "pixels" not in args:
+            raise Invalid("Unknown panel or missing size.")
+        if pixels is None:
+            db.execute("DELETE FROM panel_sizes WHERE name=?", (name,))
+        elif type(pixels) is int and 0 < pixels < 2**31:
+            db.execute(
+                "INSERT OR REPLACE INTO panel_sizes VALUES (?, ?)", (name, pixels)
+            )
+        else:
+            raise Invalid("Invalid panel size.")
+        return {"name": name, "pixels": pixels}
     if route == "/api/new":
         insert(db, new_project(args.get("name")))
         return workspace(db)
@@ -153,7 +191,18 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if self.command == "GET" and path in STATIC:
             file = STATIC[path]
-            return self.respond(200, file.read_bytes(), TYPES[file.suffix])
+            data = file.read_bytes()
+            if file.suffix == ".html":
+                # Apply the saved colors before the first paint, even on a slow project load.
+                with closing(sqlite3.connect(self.server.database)) as db:
+                    if (
+                        db.execute("SELECT theme FROM workspace").fetchone()[0]
+                        == "dark"
+                    ):
+                        data = data.replace(
+                            b'data-theme="light"', b'data-theme="dark"', 1
+                        )
+            return self.respond(200, data, TYPES[file.suffix])
         if self.command == "GET" and path == "/api/workspace":
             raw = None
         elif (

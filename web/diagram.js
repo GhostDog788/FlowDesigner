@@ -1,11 +1,20 @@
+import { operationKey, operations, positionTerminals } from './model.js'
+
 export const W = 206,
-  H = 106
+  H = 68
+const width = (b) => (b.kind ? 108 : W)
+const height = (b) => (b.kind ? 52 : H)
 export const $ = (s) => document.querySelector(s)
 export const esc = (s) =>
   String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
 export const icon = (name, size = 17) =>
-  `<svg class="ico" width="${size}" height="${size}" aria-hidden="true"><use href="/icons.svg#${name}"/></svg>`
-export const glyph = (item, size = 19) => `<span class="glyph ${item.icon}">${icon(item.icon, size)}</span>`
+  `<svg class="ico" width="${size}" height="${size}" aria-hidden="true"><use href="/icons.svg?v=3#${name}"/></svg>`
+export function glyph(item, size = 19) {
+  const key = operationKey(item.icon)
+  const name = operations[key]?.[0]
+  const meaning = name ? `title="${name}" role="img" aria-label="${name}"` : ''
+  return `<span class="glyph ${key}" ${meaning}>${icon(key, size)}</span>`
+}
 export const locationStyle = (x, y) => `left:${x}px;top:${y}px`
 export const clamp = (n, min, max) => Math.max(min, Math.min(n, max))
 
@@ -14,19 +23,43 @@ export function bounds(blocks) {
     r = -Infinity,
     t = Infinity,
     b = -Infinity
-  for (const { x, y } of blocks) {
-    l = Math.min(l, x - W / 2)
-    r = Math.max(r, x + W / 2)
-    t = Math.min(t, y - H / 2)
-    b = Math.max(b, y + H / 2)
+  for (const block of blocks) {
+    const { x, y, extra = 0 } = block
+    const w = width(block),
+      h = height(block)
+    l = Math.min(l, x - w / 2)
+    r = Math.max(r, x + w / 2)
+    t = Math.min(t, y - h / 2)
+    b = Math.max(b, y + h / 2 + extra)
   }
   return { l, r, t, b, x: (l + r) / 2, y: (t + b) / 2, w: r - l, h: b - t }
 }
 
-export function fit(blocks) {
+export function fit(blocks, canvas = $('#canvas'), routes = false) {
   if (!blocks.length) return { x: 0, y: 0, zoom: 1 }
-  const { x, y, w, h } = bounds(blocks)
-  const canvas = $('#canvas')
+  const box = bounds(blocks)
+  if (routes) {
+    const paths = $('#wires').getBBox()
+    const extend = (x, y, w, h) => {
+      box.l = Math.min(box.l, x)
+      box.r = Math.max(box.r, x + w)
+      box.t = Math.min(box.t, y)
+      box.b = Math.max(box.b, y + h)
+    }
+    if (paths.width || paths.height) extend(paths.x - 10, paths.y - 10, paths.width + 20, paths.height + 20)
+    for (const el of document.querySelectorAll('.label')) {
+      extend(
+        el.offsetLeft - el.offsetWidth / 2,
+        el.offsetTop - el.offsetHeight / 2,
+        el.offsetWidth,
+        el.offsetHeight,
+      )
+    }
+  }
+  const w = box.r - box.l,
+    h = box.b - box.t,
+    x = (box.r + box.l) / 2,
+    y = (box.b + box.t) / 2
   return {
     x,
     y,
@@ -35,17 +68,78 @@ export function fit(blocks) {
 }
 
 export function cards(flow, resolve) {
-  $('#nodes').innerHTML = flow.blocks
+  const nodes = $('#nodes')
+  nodes.style.setProperty('--step-height', H + 'px')
+  nodes.style.setProperty('--step-width', W + 'px')
+  nodes.innerHTML = flow.blocks
     .map((b) => {
       const d = resolve(b)
-      return `<div class="node ${b.ref ? 'shared' : ''}" data-block="${b.id}" style="${locationStyle(b.x, b.y)}" title="${esc(d.name + (d.description ? '\n' + d.description : ''))}">
-      ${flow.entry === b.id ? `<span class="entry">${icon('play', 11)}Entry</span>` : ''}
-      <div class="node-title">${glyph(d, 20)}<strong>${esc(d.name)}</strong></div>
-      <div class="node-foot">${b.ref ? `${icon('layers', 15)}Flow reference<button data-action="inside" title="Open shared flow">Open ${icon('arrow-up-right', 14)}</button>` : `${icon('box', 15)}Atomic block`}</div>
-      ${['left', 'right', 'top', 'bottom'].map((p) => `<span class="port ${p}" data-port="${p}" title="Drag to connect"></span>`).join('')}
+      const ports = ['left', 'right', 'top', 'bottom']
+        .map(
+          (p) =>
+            `<span class="port ${p}" data-port="${p}" title="${b.kind === 'end' ? 'Connect to End' : 'Drag to connect'}"></span>`,
+        )
+        .join('')
+      if (b.kind)
+        return `<div class="node boundary ${b.kind}" data-block="${b.id}" style="${locationStyle(b.x, b.y)};width:${width(b)}px;height:${height(b)}px" title="${d.name}" role="group" aria-label="${d.name}">${icon(d.icon, 15)}${d.name}${ports}</div>`
+      const toggle = b.expanded ? 'Collapse description' : 'Expand description'
+      const name = esc(d.name)
+      const type = b.ref ? 'Flow reference' : 'Atomic block'
+      return `<div class="node ${b.ref ? 'shared' : ''}" data-block="${b.id}" style="${locationStyle(b.x, b.y)}" title="${name} · ${type}" role="group" aria-label="${name} · ${type}">
+      <div class="node-title">
+        <button class="disclosure" tabindex="-1" data-action="description" data-arg="${b.id}" title="${toggle}" aria-label="${toggle} for ${name}" aria-controls="description-${b.id}" aria-expanded="${!!b.expanded}">
+          ${icon(b.expanded ? 'chevron-down' : 'chevron-right', 18)}
+        </button>
+        ${glyph(d, 19)}<strong dir="auto">${name}</strong>
+        ${b.ref ? `<button tabindex="-1" data-action="inside" title="Open shared flow" aria-label="Open ${name}">${icon('arrow-up-right', 18)}</button>` : ''}
+      </div>
+      <div id="description-${b.id}" class="inline-description" dir="auto" ${b.expanded ? 'tabindex="0"' : 'hidden'}>${b.expanded ? esc(d.description.trim() ? d.description : 'No description yet.') : ''}</div>
+      ${ports}
     </div>`
     })
     .join('')
+  for (const b of flow.blocks) {
+    if (b.expanded) {
+      const el = nodes.querySelector('[data-block="' + b.id + '"]')
+      const body = el.querySelector('.inline-description')
+      if (body.scrollHeight > body.clientHeight)
+        body.insertAdjacentHTML(
+          'afterend',
+          '<button class="read-full" data-action="locate" data-arg="' +
+            flow.id +
+            ':' +
+            b.id +
+            '">Read in Properties</button>',
+        )
+    }
+  }
+}
+
+// Expanded descriptions make room below their cards without editing saved coordinates.
+export function layoutCards(flow) {
+  const nodes = new Map(Array.from($('#nodes').children, (el) => [el.dataset.block, el]))
+  const blocks = flow.blocks.map((b) => ({
+    ...b,
+    extra: b.expanded ? Math.max(0, nodes.get(b.id).offsetHeight - H) : 0,
+  }))
+  const shifted = []
+  for (const b of [...blocks].sort((a, b) => a.y - b.y)) {
+    const originalY = b.y
+    for (const upper of shifted) {
+      if (b.kind || upper.kind) continue
+      if (Math.abs(b.x - upper.x) >= W + 8 || originalY - upper.originalY < H) continue
+      const gap = Math.min(54, originalY - upper.originalY - H)
+      b.y = Math.max(b.y, upper.y + H + upper.extra + gap)
+    }
+    if (b.extra || b.y !== originalY) shifted.push({ ...b, originalY })
+  }
+  if (shifted.length) positionTerminals(flow, blocks)
+  for (const b of blocks) {
+    const el = nodes.get(b.id)
+    el.style.left = b.x + 'px'
+    el.style.top = b.y + 'px'
+  }
+  return blocks
 }
 
 function rounded(points) {
@@ -61,152 +155,650 @@ function rounded(points) {
   return path + ' L' + points.at(-1)
 }
 
-function route(a, b, lane, blocks) {
-  const dx = b.x - a.x,
-    dy = b.y - a.y,
-    sx = Math.sign(dx) || 1,
-    sy = Math.sign(dy) || 1
-  const mx = (a.x + b.x) / 2,
-    my = (a.y + b.y) / 2
-  if (a === b) {
-    const x = a.x + W / 2,
-      y = a.y - H / 2,
-      d = 44 + lane * 42
-    return {
-      path: rounded([
-        [x, a.y],
-        [x + d, a.y],
-        [x + d, y - d],
-        [a.x, y - d],
-        [a.x, y - 6],
-      ]),
-      x,
-      y: y - d,
-    }
-  }
-  // Keep a return arrow visible when it skips steps in a row or column.
-  if (Math.abs(dy) < H / 2 && Math.abs(dx) > W * 2) {
-    const middle = blocks.filter(
-      (c) => c !== a && c !== b && Math.abs(c.x - mx) < Math.abs(dx) / 2 && Math.abs(c.y - my) < H,
-    )
-    if (middle.length) {
-      const y = middle.reduce((v, c) => Math.min(v, c.y), Math.min(a.y, b.y)) - H / 2 - 55 - lane * 42
-      return {
-        path: rounded([
-          [a.x, a.y - H / 2],
-          [a.x, y],
-          [b.x, y],
-          [b.x, b.y - H / 2 - 6],
-        ]),
-        x: mx,
-        y,
-      }
-    }
-  }
-  if (Math.abs(dx) < W / 2 && Math.abs(dy) > H * 2) {
-    const middle = blocks.filter(
-      (c) => c !== a && c !== b && Math.abs(c.y - my) < Math.abs(dy) / 2 && Math.abs(c.x - mx) < W,
-    )
-    if (middle.length) {
-      const x = middle.reduce((v, c) => Math.max(v, c.x), Math.max(a.x, b.x)) + W / 2 + 74 + lane * 48
-      return {
-        path: rounded([
-          [a.x + W / 2, a.y],
-          [x, a.y],
-          [x, b.y],
-          [b.x + W / 2 + 6, b.y],
-        ]),
-        x,
-        y: my,
-      }
-    }
-  }
-  if (Math.abs(dx) > W + 48 && (Math.abs(dy) < H + 55 || Math.abs(dx) > Math.abs(dy))) {
-    const start = a.x + (sx * W) / 2,
-      end = b.x - sx * (W / 2 + 6)
-    if (lane) {
-      const y = Math.min(a.y, b.y) - H / 2 - lane * 44
-      return {
-        path: rounded([
-          [start, a.y],
-          [start + sx * 23, a.y],
-          [start + sx * 23, y],
-          [end - sx * 20, y],
-          [end - sx * 20, b.y],
-          [end, b.y],
-        ]),
-        x: mx,
-        y,
-      }
-    }
-    return {
-      path: rounded([
-        [start, a.y],
-        [mx, a.y],
-        [mx, b.y],
-        [end, b.y],
-      ]),
-      x: mx,
-      y: my,
-    }
-  }
-  const start = a.y + (sy * H) / 2,
-    end = b.y - sy * (H / 2 + 6)
-  if (lane || Math.abs(dy) < H + 45) {
-    const x = Math.max(a.x, b.x) + W / 2 + 60 + lane * 48
-    return {
-      path: rounded([
-        [a.x, start],
-        [a.x, start + sy * 30],
-        [x, start + sy * 30],
-        [x, end - sy * 30],
-        [b.x, end - sy * 30],
-        [b.x, end],
-      ]),
-      x,
-      y: my,
-    }
-  }
+// Orthogonal routing. Coordinates are in diagram units, independent of zoom.
+// Axis 0 goes through the left/right faces, axis 1 through the top/bottom.
+const sideNames = [
+  ['left', 'right'],
+  ['top', 'bottom'],
+]
+const tipGap = 6
+function face(b, axis, sign) {
+  return axis === 0
+    ? b.x + (sign * width(b)) / 2
+    : b.y + (sign * height(b)) / 2 + (sign > 0 ? b.extra || 0 : 0)
+}
+function port(block, axis, sign) {
+  return { block, axis, sign, side: sideNames[axis][Number(sign > 0)], shift: 0 }
+}
+function endpoint(p, distance = 0) {
+  const xy = [p.block.x, p.block.y]
+  xy[p.axis] = face(p.block, p.axis, p.sign) + p.sign * distance
+  xy[1 - p.axis] += p.shift
+  return xy
+}
+function obstacle(b, margin) {
   return {
-    path: rounded([
-      [a.x, start],
-      [a.x, my],
-      [b.x, my],
-      [b.x, end],
-    ]),
-    x: mx,
-    y: my,
+    b,
+    x: face(b, 0, -1) - margin,
+    y: face(b, 1, -1) - margin,
+    w: width(b) + margin * 2,
+    h: height(b) + (b.extra || 0) + margin * 2,
+  }
+}
+function intersects([x, y], [u, v], box) {
+  return (
+    Math.max(x, u) > box.x &&
+    Math.min(x, u) < box.x + box.w &&
+    Math.max(y, v) > box.y &&
+    Math.min(y, v) < box.y + box.h
+  )
+}
+function blocked(points, boxes, a, b) {
+  return boxes.some(
+    (o) => o.b !== a && o.b !== b && points.some((p, i) => i && intersects(points[i - 1], p, o)),
+  )
+}
+function at(axis, along, across) {
+  return axis ? [across, along] : [along, across]
+}
+function channelPath(from, to, channel) {
+  const { axis } = from
+  const a = endpoint(from),
+    b = endpoint(to, tipGap)
+  return [a, at(axis, channel, a[1 - axis]), at(axis, channel, b[1 - axis]), b]
+}
+
+// Plan both directions together. Order the parallel runs by the slope of
+// the pair, so that the inner run never cuts through the other one's elbow.
+function facingPorts(group, boxes) {
+  const { a, b } = group[0]
+  if (a === b) return
+  const dx = b.x - a.x,
+    dy = b.y - a.y
+  const preferred = Math.abs(dx) >= Math.abs(dy) ? 0 : 1
+  for (const axis of [preferred, 1 - preferred]) {
+    const sign = Math.sign(axis ? dy : dx) || 1
+    const start = face(a, axis, sign),
+      end = face(b, axis, -sign)
+    const gap = (end - start) * sign
+    const across = Math.abs(axis ? dx : dy)
+    // Aligned ports need only an arrowhead. A stair-step needs space
+    // for two elbows plus separation between the parallel runs.
+    const requiredGap =
+      across <= 4 ? 26 : group.length === 1 || across <= 16 ? 46 : 52 + 14 * (group.length - 1)
+    if (gap < requiredGap) continue
+    const middle = (start + end) / 2
+    const spacing =
+      across <= 16 ? 0 : Math.min(104, gap / (group.length + 1), (gap - 52) / Math.max(1, group.length - 1))
+    const slope = Math.sign(dx) * Math.sign(dy)
+    for (const [i, r] of group.entries()) {
+      if (r.from) continue
+      const direction = r.a === a ? sign : -sign
+      const from = port(r.a, axis, direction),
+        to = port(r.b, axis, -direction)
+      const rank = i - (group.length - 1) / 2
+      const channel = middle - rank * slope * Math.max(0, spacing)
+      if (!blocked(channelPath(from, to, channel), boxes, a, b)) Object.assign(r, { from, to, channel })
+    }
+    if (group.every((r) => r.from)) break
   }
 }
 
-export function wires(flow, selected) {
-  const blocks = new Map(flow.blocks.map((b) => [b.id, b]))
-  const markers = ['#8793a8', '#6652eb']
+function portSpan(p) {
+  return p.block.kind ? (p.axis ? 32 : 12) : p.axis ? 72 : H / 2 - 10
+}
+const portKey = (p) => p.block.id + ':' + p.side
+function distributePorts(routes) {
+  const groups = new Map()
+  function attach(p, other) {
+    const key = portKey(p)
+    if (!groups.has(key)) groups.set(key, [])
+    const delta = p.axis ? other.x - p.block.x : other.y - p.block.y
+    groups.get(key).push({ p, delta })
+  }
+  for (const { a, b, from, to } of routes)
+    if (from) {
+      attach(from, b)
+      attach(to, a)
+    }
+  for (const ends of groups.values()) {
+    if (ends.length < 2) continue
+    ends.sort((a, b) => a.delta - b.delta)
+    const span = portSpan(ends[0].p)
+    const step = Math.min(44, (2 * span) / (ends.length - 1))
+    ends.forEach(({ p }, i) => (p.shift = (i - (ends.length - 1) / 2) * step))
+    // Preserve a straight continuation alongside a diverging branch.
+    if (ends.length === 2 && ends[1].delta - ends[0].delta > 2 * span) {
+      if (Math.abs(ends[0].delta) <= span) {
+        ends[0].p.shift = 0
+        ends[1].p.shift = span
+      } else if (Math.abs(ends[1].delta) <= span) {
+        ends[0].p.shift = -span
+        ends[1].p.shift = 0
+      }
+    }
+  }
+}
+
+// A crossing is sometimes necessary. Sharing a stretch of line is much
+// harder to follow, so pay a larger penalty for overlapping parallel paths.
+function wireCost(p, q, segments) {
+  const axis = p[0] === q[0] ? 1 : 0,
+    cross = 1 - axis
+  const lo = Math.min(p[axis], q[axis]),
+    hi = Math.max(p[axis], q[axis])
+  if (lo === hi) return 0
+  let cost = 0
+  for (const [a, b] of segments) {
+    if (a[axis] === b[axis]) {
+      if (a[axis] > lo && a[axis] <= hi && (a[cross] - p[cross]) * (b[cross] - p[cross]) < 0) cost += 200
+    } else if (Math.abs(a[cross] - p[cross]) < 12) {
+      const overlap = Math.min(hi, Math.max(a[axis], b[axis])) - Math.max(lo, Math.min(a[axis], b[axis]))
+      if (overlap >= 0) cost += 400 + overlap
+    }
+  }
+  return cost
+}
+
+function directRoute(r, boxes, segments) {
+  const { a, b, from, to, channel } = r
+  const axis = from.axis
+  const gap = Math.abs(endpoint(from)[axis] - endpoint(to)[axis])
+  const choices = [channel]
+  // A blocked central segment or another branch may leave a clear lane
+  // closer to one of the cards. Do not change the attachment points.
+  const min = Math.min(endpoint(from)[axis], endpoint(to)[axis]) + 26
+  if (gap > 60) for (const t of [0.5, 0.25, 0.75, 0, 1]) choices.push(min + (gap - 52) * t)
+  let best,
+    score = Infinity
+  for (const x of new Set(choices)) {
+    const points = channelPath(from, to, x)
+    if (blocked(points, boxes, a, b)) continue
+    const cost = points.slice(1).reduce((s, p, i) => s + wireCost(points[i], p, segments), 0)
+    if (cost < score) {
+      score = cost
+      best = points
+    }
+    if (!cost) break
+  }
+  return { points: best, score }
+}
+
+// A small binary heap for the obstacle search. The common case above
+// requires neither a grid nor a search.
+function enqueue(heap, node) {
+  let i = heap.length
+  while (i > 0) {
+    const parent = (i - 1) >> 1
+    if (heap[parent].priority <= node.priority) break
+    heap[i] = heap[parent]
+    i = parent
+  }
+  heap[i] = node
+}
+function dequeue(heap) {
+  const first = heap[0],
+    last = heap.pop()
+  if (heap.length) {
+    let i = 0
+    while (i * 2 + 1 < heap.length) {
+      let child = 2 * i + 1
+      if (child + 1 < heap.length && heap[child + 1].priority < heap[child].priority) child++
+      if (heap[child].priority >= last.priority) break
+      heap[i] = heap[child]
+      i = child
+    }
+    heap[i] = last
+  }
+  return first
+}
+
+function openPorts(block, used, alternatives = false) {
+  const result = []
+  for (const axis of [0, 1])
+    for (const sign of [1, -1]) {
+      const p = port(block, axis, sign)
+      const existing = used.get(portKey(p)) || []
+      const span = portSpan(p)
+      const choices = [0, -span, span, ...existing.slice(1).map((s, i) => (existing[i] + s) / 2)]
+      const space = (v) => existing.reduce((d, s) => Math.min(d, Math.abs(v - s)), 24)
+      p.shift = choices.sort((u, v) => space(v) - space(u))[0]
+      // Include the distance to the face so a wide card does not make
+      // leaving sideways plus two additional bends seem artificially cheap.
+      const reach = axis ? height(block) / 2 + (sign > 0 ? block.extra || 0 : 0) : width(block) / 2
+      p.penalty = reach + (space(p.shift) < 10 ? 220 : existing.length * 6)
+      result.push(p)
+      // Either side of an occupied port can be the clear way out.
+      if (alternatives && existing.length) {
+        for (const shift of choices.slice(1)) {
+          if (space(shift) >= 12) result.push({ ...p, shift, penalty: reach + existing.length * 6 + 3 })
+        }
+      }
+    }
+  return result
+}
+
+function simplePath(points) {
+  const out = []
+  for (const p of points) {
+    const b = out.at(-1),
+      a = out.at(-2)
+    if (b && b[0] === p[0] && b[1] === p[1]) continue
+    if (a && ((a[0] === b[0] && b[0] === p[0]) || (a[1] === b[1] && b[1] === p[1]))) out.pop()
+    out.push(p)
+  }
+  return out
+}
+
+// A* on the horizontal and vertical lines through free ports and padded
+// card edges. Remember arrival direction so a bend costs more than going
+// straight. Only allocate visited states, never a canvas-sized pixel grid.
+function searchRoute(r, used, blocks, segments, margin) {
+  const { a, b } = r
+  const boxes = blocks.map((block) => obstacle(block, margin))
+  const exits = (block) =>
+    openPorts(block, used, true).filter((p) => {
+      const start = endpoint(p),
+        end = endpoint(p, margin)
+      if (blocked([start, end], boxes, block)) return false
+      p.penalty += wireCost(start, end, segments)
+      return true
+    })
+  const starts = exits(a),
+    ends = exits(b)
+  if (!starts.length || !ends.length) return
+  const lines = [new Set(), new Set()]
+  for (const box of boxes) {
+    lines[0].add(box.x).add(box.x + box.w)
+    lines[1].add(box.y).add(box.y + box.h)
+  }
+  // Nearby card edges often differ by only a few pixels. Search a
+  // coarser set of corridors first, keeping every port and the exterior.
+  // The tighter passes retain all coordinates for narrow gaps.
+  if (margin >= 30 && blocks.length > 12) {
+    for (const line of lines) {
+      const values = [...line].sort((x, y) => x - y)
+      line.clear()
+      let last = -Infinity
+      for (const v of values)
+        if (v - last >= 40) {
+          line.add(v)
+          last = v
+        }
+      line.add(values.at(-1))
+    }
+  }
+  for (const p of starts.concat(ends)) {
+    const [x, y] = endpoint(p, margin)
+    lines[0].add(x)
+    lines[1].add(y)
+  }
+  const [xs, ys] = lines.map((s) => Array.from(s).sort((x, y) => x - y))
+  const pointId = (x, y) => y * xs.length + x
+  const endsAt = new Map()
+  const goals = ends.map((p) => {
+    const xy = endpoint(p, margin)
+    endsAt.set(pointId(xs.indexOf(xy[0]), ys.indexOf(xy[1])), p)
+    return xy
+  })
+  const queue = [],
+    distances = new Map()
+  // Inspect each grid edge at most once, regardless of arrival direction.
+  // Filter a row or column only when the search actually visits it.
+  const costs = new Map(),
+    rows = [new Map(), new Map()]
+  function edgeCost(node, next, axis, key) {
+    if (costs.has(key)) return costs.get(key)
+    const coord = node.xy[1 - axis]
+    const cache = rows[axis]
+    if (!cache.has(coord)) {
+      cache.set(coord, {
+        boxes: boxes.filter((o) =>
+          axis ? coord > o.x && coord < o.x + o.w : coord > o.y && coord < o.y + o.h,
+        ),
+        wires: segments.filter(([p, q]) => {
+          const i = 1 - axis
+          return Math.min(p[i], q[i]) - 12 <= coord && Math.max(p[i], q[i]) + 12 >= coord
+        }),
+      })
+    }
+    const row = cache.get(coord)
+    const cost = row.boxes.some((o) => intersects(node.xy, next, o))
+      ? Infinity
+      : Math.abs(next[axis] - node.xy[axis]) + wireCost(node.xy, next, row.wires)
+    costs.set(key, cost)
+    return cost
+  }
+  const turn = 45
+  let best
+  function add(x, y, axis, sign, cost, prev, from) {
+    const id = pointId(x, y)
+    const key = id * 4 + axis * 2 + Number(sign > 0)
+    if (cost >= (distances.get(key) ?? Infinity)) return
+    const xy = [xs[x], ys[y]]
+    let estimate = Infinity
+    for (const g of goals) estimate = Math.min(estimate, Math.abs(g[0] - xy[0]) + Math.abs(g[1] - xy[1]))
+    if (cost + estimate >= (best?.cost ?? Infinity)) return
+    distances.set(key, cost)
+    enqueue(queue, {
+      x,
+      y,
+      xy,
+      id,
+      key,
+      axis,
+      sign,
+      cost,
+      priority: cost + estimate * (blocks.length > 12 ? 1.2 : 1),
+      prev,
+      from,
+    })
+  }
+  for (const p of starts) {
+    const [x, y] = endpoint(p, margin)
+    add(xs.indexOf(x), ys.indexOf(y), p.axis, p.sign, p.penalty, null, p)
+  }
+  while (queue.length) {
+    const node = dequeue(queue)
+    if (node.priority >= (best?.cost ?? Infinity)) break
+    if (node.cost > distances.get(node.key)) continue
+    const to = endsAt.get(node.id)
+    if (to && !(to.axis === node.axis && to.sign === node.sign) && (a !== b || to.side !== node.from.side)) {
+      const cost = node.cost + to.penalty + (node.axis === to.axis ? 0 : turn)
+      if (cost < (best?.cost ?? Infinity)) best = { node, to, cost }
+    }
+    for (const axis of [0, 1])
+      for (const sign of [-1, 1]) {
+        if (axis === node.axis && sign !== node.sign) continue
+        const x = node.x + (axis ? 0 : sign),
+          y = node.y + (axis ? sign : 0)
+        if (xs[x] === undefined || ys[y] === undefined) continue
+        const next = [xs[x], ys[y]]
+        const key = (sign === 1 ? node.id : pointId(x, y)) * 2 + axis
+        const cost = node.cost + (node.axis === axis ? 0 : turn) + edgeCost(node, next, axis, key)
+        add(x, y, axis, sign, cost, node, node.from)
+      }
+  }
+  if (!best) return
+  const { node, to } = best
+  const reversed = [endpoint(to, tipGap)]
+  for (let n = node; n; n = n.prev) reversed.push(n.xy)
+  reversed.push(endpoint(node.from))
+  return { from: node.from, to, points: simplePath(reversed.reverse()) }
+}
+
+// If the author has placed cards on top of each other, even a port can
+// be enclosed. Keep a selectable path while the cards are being moved.
+function outsideRoute(a, b, used) {
+  const from = openPorts(a, used)[0],
+    to = openPorts(b, used)[0]
+  const right = Math.max(face(a, 0, 1), face(b, 0, 1)) + 44
+  if (endpoint(from)[1] !== endpoint(to)[1]) return { from, to, points: channelPath(from, to, right) }
+  const top = openPorts(b, used)[3],
+    y = Math.min(face(a, 1, -1), face(b, 1, -1)) - 44
+  const p = endpoint(from),
+    q = endpoint(top, tipGap)
+  return { from, to: top, points: [p, [right, p[1]], [right, y], [q[0], y], q] }
+}
+
+// While dragging, reuse unobstructed detours between stationary cards.
+// Rebuild from scratch on drop so the final layout is history-independent.
+function reusable(old, r, boxes, used) {
+  const fixed = (a, b) => a.x === b.x && a.y === b.y && a.extra === b.extra && a.kind === b.kind
+  const free = (p) => !used.get(portKey(p))?.includes(p.shift)
+  return (
+    old?.arrow === r.arrow &&
+    fixed(old.a, r.a) &&
+    fixed(old.b, r.b) &&
+    free(old.from) &&
+    free(old.to) &&
+    !blocked(old.points, boxes, r.a, r.b)
+  )
+}
+
+export function routeArrows({ blocks, arrows }, previous) {
+  const byId = new Map(blocks.map((b) => [b.id, b]))
+  const boxes = blocks.map((b) => obstacle(b, 12))
+  const pairs = new Map()
+  const routes = arrows.map((arrow) => {
+    const key = [arrow.source, arrow.target].sort().join(':')
+    const r = { arrow, a: byId.get(arrow.source), b: byId.get(arrow.target) }
+    if (!pairs.has(key)) pairs.set(key, [])
+    pairs.get(key).push(r)
+    return r
+  })
+  for (const group of pairs.values()) facingPorts(group, boxes)
+  distributePorts(routes)
+  const segments = [],
+    used = new Map()
+  function accept(r, { from, to, points }) {
+    for (const p of [from, to]) {
+      const key = portKey(p)
+      if (!used.has(key)) used.set(key, [])
+      used.get(key).push(p.shift)
+      used.get(key).sort((x, y) => x - y)
+    }
+    points.slice(1).forEach((p, i) => segments.push([points[i], p, r.arrow.id]))
+    const i = Math.floor((points.length - 1) / 2)
+    const x = (points[i][0] + points[i + 1][0]) / 2,
+      y = (points[i][1] + points[i + 1][1]) / 2
+    Object.assign(r, { from, to, points, x, y })
+  }
+  // Reserve the short direct runs first. Detours can then take them into
+  // account even when an imported project lists its long arrows first.
+  const pending = []
+  for (const [index, r] of routes.entries()) {
+    if (r.from) {
+      const { points, score } = directRoute(r, boxes, segments)
+      if (points && score < 400) {
+        accept(r, { from: r.from, to: r.to, points })
+        continue
+      }
+    }
+    const old = previous?.[index]
+    if (reusable(old, r, boxes, used)) accept(r, old)
+    else pending.push(r)
+  }
+  for (const r of pending) {
+    let result
+    for (const margin of [r.a === r.b ? 46 : 30, 14, 7]) {
+      result = searchRoute(r, used, blocks, segments, margin)
+      if (result) break
+    }
+    accept(r, result || outsideRoute(r.a, r.b, used))
+  }
+  return routes
+}
+
+function drawPorts(routes) {
+  for (const el of document.querySelectorAll('.port.extra')) el.remove()
+  for (const el of document.querySelectorAll('.port.used')) {
+    el.classList.remove('used')
+    el.style.transform = ''
+  }
+  for (const { from, to } of routes)
+    for (const p of [from, to]) {
+      const base = $(`[data-block="${p.block.id}"] .port.${p.side}`)
+      let handle = base
+      if (base.classList.contains('used')) {
+        handle = base.cloneNode(false)
+        handle.classList.add('extra')
+        base.after(handle)
+      }
+      handle.classList.add('used')
+      handle.style.transform = p.axis ? `translateX(${p.shift}px)` : `translateY(${p.shift}px)`
+    }
+}
+
+// Add a small rounded bridge only for a proper perpendicular crossing.
+function bridges(points, segments) {
+  const result = [points[0]]
+  for (let i = 1; i < points.length; i++) {
+    const p = points[i - 1],
+      q = points[i]
+    const axis = p[0] === q[0] ? 1 : 0,
+      other = 1 - axis
+    const sign = Math.sign(q[axis] - p[axis])
+    const crossings = []
+    for (const [a, b] of segments) {
+      if (
+        a[axis] !== b[axis] ||
+        Math.min(a[other], b[other]) + 14 >= p[other] ||
+        Math.max(a[other], b[other]) - 14 <= p[other]
+      )
+        continue
+      if ((a[axis] - p[axis]) * sign > 24 && (q[axis] - a[axis]) * sign > 24) crossings.push(a[axis])
+    }
+    let last = -Infinity
+    for (const v of crossings.sort((a, b) => (a - b) * sign)) {
+      if (Math.abs(last - v) < 20) continue
+      for (const [offset, lift] of [
+        [-9, 0],
+        [-5, -8],
+        [5, -8],
+        [9, 0],
+      ]) {
+        const pt = p.slice()
+        pt[axis] = v + offset * sign
+        pt[other] += lift
+        result.push(pt)
+      }
+      last = v
+    }
+    result.push(q)
+  }
+  return result
+}
+
+function arrangeLabels(routes, boxes, segments) {
+  const labels = [...$('#labels').children]
+  const dimensions = labels.map((el) => [el.offsetWidth, el.offsetHeight])
+  let index = 0
+  for (const { arrow, points, x, y } of routes) {
+    if (!arrow.label) continue
+    const el = labels[index]
+    let [w, h] = dimensions[index++]
+    const options = []
+    function candidate(cx, cy, inline = false, clearance = 0) {
+      const box = { x: cx - w / 2 - 4, y: cy - h / 2 - 4, w: w + 8, h: h + 8 }
+      if (boxes.some((o) => intersects([box.x, box.y], [box.x + box.w, box.y + box.h], o))) return
+      // A caption between parallel lines can look like it belongs to either one.
+      const buffer = clearance ? { ...box, y: box.y - clearance, h: box.h + 2 * clearance } : box
+      if (
+        segments.some(([p, q, id]) =>
+          id === arrow.id ? !inline && intersects(p, q, box) : intersects(p, q, buffer),
+        )
+      )
+        return
+      options.push({ cx, cy, box })
+    }
+    const tryPositions = () => {
+      // Treat a small jog between facing ports as one horizontal run.
+      if (
+        points.length === 4 &&
+        points[0][1] === points[1][1] &&
+        Math.abs(points[1][1] - points[2][1]) <= 24
+      ) {
+        const room = Math.min(Math.abs(x - points[0][0]), Math.abs(points[3][0] - x))
+        const jog = Math.abs(points[1][1] - points[2][1])
+        // Leave visible line on both sides of an inline caption. Otherwise
+        // try the open side of the arrow before the tighter fallbacks.
+        if (jog <= 10 && room >= w / 2 + Math.max(24, w / 2)) candidate(x, y, true)
+        if (options.length) return
+        const offset = (jog + h) / 2 + 7
+        candidate(x, y - offset, false, 12)
+        if (!options.length) candidate(x, y + offset, false, 12)
+        if (options.length) return
+      }
+      const flat = points.every((p) => p[0] === points[0][0]) || points.every((p) => p[1] === points[0][1])
+      const parts = flat
+        ? [{ p: points[0], q: points.at(-1) }]
+        : points.slice(1).map((q, i) => ({ p: points[i], q }))
+      parts.sort(
+        (u, v) =>
+          Math.hypot((u.p[0] + u.q[0]) / 2 - x, (u.p[1] + u.q[1]) / 2 - y) -
+          Math.hypot((v.p[0] + v.q[0]) / 2 - x, (v.p[1] + v.q[1]) / 2 - y),
+      )
+      for (const inline of [true, false])
+        for (const { p, q } of parts) {
+          const horizontal = p[1] === q[1]
+          const len = Math.hypot(q[0] - p[0], q[1] - p[1])
+          if (len < 32 || (inline && len < (horizontal ? w : h) + 32)) continue
+          for (const t of [0.5, 0.35, 0.65]) {
+            const cx = p[0] + (q[0] - p[0]) * t,
+              cy = p[1] + (q[1] - p[1]) * t
+            if (inline) {
+              if (Math.min(t, 1 - t) * len >= (horizontal ? w : h) / 2 + 15) candidate(cx, cy, true)
+            } else
+              for (const sign of [-1, 1])
+                candidate(
+                  cx + (horizontal ? 0 : sign * (w / 2 + 9)),
+                  cy + (horizontal ? sign * (h / 2 + 9) : 0),
+                )
+            if (options.length) return
+          }
+        }
+    }
+    for (const size of [null, 116, 72]) {
+      if (size) {
+        el.style.maxWidth = size + 'px'
+        w = el.offsetWidth
+        h = el.offsetHeight
+      }
+      tryPositions()
+      if (options.length) break
+    }
+    if (!options.length) {
+      el.textContent = '…'
+      w = el.offsetWidth
+      h = el.offsetHeight
+      tryPositions()
+    }
+    const best = options[0]
+    if (best) {
+      el.style.cssText += ';' + locationStyle(best.cx, best.cy)
+      boxes.push(best.box)
+    } else {
+      // A crowded crossing may have no room even for an ellipsis. The wire
+      // remains selectable and its full condition is available in Properties.
+      el.hidden = true
+      const line = $(`.wire[data-edge="${arrow.id}"]`)
+      const title = document.createElementNS('http://www.w3.org/2000/svg', 'title')
+      title.textContent = arrow.label
+      line.prepend(title)
+    }
+    el.setAttribute('aria-label', arrow.label)
+  }
+}
+export function wires(flow, arrowName, previous) {
+  const markers = ['var(--wire)', 'var(--track)']
     .map(
       (color, i) =>
         `<marker id="tip${i}" viewBox="0 0 10 10" markerWidth="7" markerHeight="7" refX="9" refY="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10L2 5Z" fill="${color}"/></marker>`,
     )
     .join('')
   const labels = [],
-    paths = [],
-    lanes = new Map()
-  for (const arrow of flow.arrows) {
-    const key = [arrow.source, arrow.target].sort().join(':')
-    const lane = lanes.get(key) || 0
-    lanes.set(key, lane + 1)
-    const { path, x, y } = route(blocks.get(arrow.source), blocks.get(arrow.target), lane, flow.blocks)
-    const active = selected === arrow.id
+    paths = []
+  const routes = routeArrows(flow, previous)
+  drawPorts(routes)
+  const obstacles = flow.blocks.map((b) => obstacle(b, 8))
+  const segments = []
+  for (const { arrow, points, x, y } of routes) {
+    const path = rounded(bridges(points, segments))
+    points.slice(1).forEach((p, i) => segments.push([points[i], p, arrow.id]))
     paths.push(
-      `<g class="wire ${active ? 'on' : ''}" data-edge="${arrow.id}"><path d="${path}" class="hit"/><path d="${path}" marker-end="url(#tip${+active})"/></g>`,
+      `<g class="wire" role="img" aria-label="${esc(arrowName(arrow))}" data-edge="${arrow.id}"><path d="${path}" class="hit"/><path d="${path}" marker-end="url(#tip0)"/></g>`,
     )
     if (arrow.label)
       labels.push(
-        `<div class="label ${active ? 'on' : ''}" data-edge="${arrow.id}" title="${esc(arrow.label)}" style="${locationStyle(x, y)}">${esc(arrow.label)}</div>`,
+        `<div class="label" data-edge="${arrow.id}" title="${esc(arrow.label)}" style="${locationStyle(x, y)}">${esc(arrow.label)}</div>`,
       )
   }
   $('#wires').innerHTML =
     `<defs>${markers}</defs>` + paths.join('') + '<path id="draft" marker-end="url(#tip1)"/>'
   $('#labels').innerHTML = labels.join('')
+  arrangeLabels(routes, obstacles, segments)
+  return routes
 }
 
 export function minimap(blocks, view, canvas) {
@@ -220,8 +812,8 @@ export function minimap(blocks, view, canvas) {
   const dx = 85 - box.x * scale,
     dy = 52 - box.y * scale
   map.innerHTML = `<svg width="170" height="104"><g transform="translate(${dx},${dy}) scale(${scale})">
-  <rect x="${view.x - w / 2}" y="${view.y - h / 2}" width="${w}" height="${h}" rx="24" fill="#eceafd" fill-opacity=".5" stroke="#aba4ef" stroke-width="1" vector-effect="non-scaling-stroke"/>
-  ${blocks.map((b) => `<rect x="${b.x - W / 2}" y="${b.y - H / 2}" width="${W}" height="${H}" rx="22" fill="${b.ref ? '#9989f6' : '#bbc4d4'}"/>`).join('')}</g></svg>`
+  <rect x="${view.x - w / 2}" y="${view.y - h / 2}" width="${w}" height="${h}" rx="24" fill="var(--map-viewport)" fill-opacity=".5" stroke="var(--map-edge)" stroke-width="1" vector-effect="non-scaling-stroke"/>
+  ${blocks.map((b) => `<rect x="${b.x - width(b) / 2}" y="${b.y - height(b) / 2}" width="${width(b)}" height="${height(b) + b.extra}" rx="22" fill="${b.ref ? 'var(--map-shared)' : 'var(--map-block)'}"/>`).join('')}</g></svg>`
   map.onclick = (e) => {
     const rect = map.querySelector('svg').getBoundingClientRect()
     map.dispatchEvent(

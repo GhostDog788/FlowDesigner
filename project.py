@@ -9,23 +9,32 @@ import zlib
 
 MAX_SIZE = 32 * 1024 * 1024
 ICONS = (
-    "box",
-    "terminal",
-    "file-spreadsheet",
-    "eye",
-    "database",
-    "layers",
-    "list-checks",
-    "file-text",
-    "settings",
-    "code-xml",
-    "globe",
-    "mail",
     "user",
-    "shield-check",
+    "eye",
+    "mail",
+    "terminal",
+    "file-text",
+    "database",
+    "globe",
+    "plug",
+    "search",
+    "code-xml",
+    "calculator",
+    "list-checks",
+    "split",
+    "repeat",
+    "hourglass",
     "zap",
+    "settings",
+    "flag",
     "workflow",
+    "power",
+    "shield-check",
+    "triangle-alert",
+    "activity",
+    "box",
 )
+LEGACY_ICONS = ("file-spreadsheet", "layers")
 ID = re.compile(r"[a-zA-Z0-9_-]{1,64}")
 
 
@@ -100,7 +109,7 @@ def named(item):
 def details(item):
     named(item)
     require(isinstance(item["description"], str))
-    require(item["icon"] in ICONS, "Unknown icon.")
+    require(item["icon"] in ICONS + LEGACY_ICONS, "Unknown icon.")
 
 
 def validate(project):
@@ -119,20 +128,55 @@ def validate(project):
             or identifier(flow["entry"]) in blocks,
             "Invalid entry point.",
         )
+        terminals = {}
         for block in blocks.values():
-            if "ref" in block:
-                fields(block, "id x y ref")
+            extra = " expanded" if "expanded" in block else ""
+            require(isinstance(block.get("expanded", False), bool))
+            if "kind" in block:
+                fields(block, "id kind x y" + (" pinned" if "pinned" in block else ""))
+                require(isinstance(block.get("pinned", False), bool))
+                kind = block["kind"]
+                require(kind in ("entry", "end") and kind not in terminals)
+                terminals[kind] = block["id"]
+            elif "ref" in block:
+                fields(block, "id x y ref" + extra)
                 require(identifier(block["ref"]) in flows, "Missing flow definition.")
             else:
-                fields(block, "id x y name description icon")
+                fields(block, "id x y name description icon" + extra)
                 details(block)
             number(block["x"])
             number(block["y"])
+        # Legacy flows designate a regular block as the starting point.
+        if terminals:
+            require(len(terminals) == 2 and terminals["entry"] == flow["entry"])
+        starts = 0
         for arrow in index(flow["arrows"]).values():
-            fields(arrow, "id source target label")
+            extra = " description" if "description" in arrow else ""
+            if "auto" in arrow:
+                extra += " auto"
+                require(
+                    arrow["auto"] is True
+                    and arrow.get("target") == terminals.get("end")
+                )
+            fields(arrow, "id source target label" + extra)
+            require(isinstance(arrow.get("description", ""), str))
             require(isinstance(arrow["label"], str))
             for end in ("source", "target"):
                 require(identifier(arrow[end]) in blocks, "Missing arrow endpoint.")
+            if terminals:
+                require(
+                    arrow["source"] != terminals["end"],
+                    "End cannot have outgoing arrows.",
+                )
+                require(
+                    arrow["target"] != terminals["entry"],
+                    "Entry cannot have incoming arrows.",
+                )
+                if arrow["source"] == terminals["entry"]:
+                    require(arrow["target"] != terminals["end"])
+                    starts += 1
+        if terminals:
+            require(starts == int(len(blocks) > 2), "Invalid number of Entry arrows.")
     trail = project["trail"]
     require(isinstance(trail, list) and trail)
     parent = {}
@@ -293,7 +337,7 @@ def example():
         {
             "id": "csv",
             "name": "Read CSV",
-            "icon": "file-spreadsheet",
+            "icon": "file-text",
             "description": "Read and validate the CSV file for either command.",
             "entry": "open",
             "view": None,
