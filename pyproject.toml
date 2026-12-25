@@ -1,0 +1,6 @@
+[project]
+name = "flow-designer"
+version = "0.1.0"
+description = "A local hierarchical flowchart editor"
+requires-python = ">=3.11"
+dependencies = []

@@ -1,0 +1,192 @@
+# Flow Designer
+
+Flow Designer is a hierarchical flowchart editor for describing software behavior in plain language. Developers draw blocks and one-way arrows, open a block to explore its internal flow, and reuse that flow wherever the same behavior occurs.
+
+**The goal is to understand a program at a chosen level of detail.** A developer should be able to trace the main path through a program with thousands of operations while seeing only a handful of blocks at a time.
+
+## The design problem
+
+Consider a developer building a single executable with one entry point. After weeks of research and proofs of concept, they have notes about individual algorithms, components, and edge cases. The next step is to work out how those pieces form a coherent program.
+
+The design needs to answer several questions.
+
+- Where does each operation belong?
+- What must happen before it starts, and what happens after it finishes?
+- Which conditions lead the program down a different path?
+- Where do different parts of the program rely on the same behavior?
+- Which scenarios still need a decision?
+
+A single enormous flowchart makes it hard to follow the main path. Separate diagrams make it easy to lose track of how the pieces connect. Flow Designer keeps the diagrams connected while letting the developer choose how much detail to see.
+
+## Two visual elements
+
+### Blocks
+
+A block represents an operation, a component's behavior, or a state. It has a name, a free-text description, and any number of incoming and outgoing arrows.
+
+- An **atomic block** describes behavior at the current level of detail. Its description might be enough to guide implementation.
+- A **container block** opens a flow of its own. That flow can contain both atomic blocks and references to other flows.
+
+Atomic is a design choice. An operation can start as a single block and gain an internal flow when its details become important.
+
+### Arrows
+
+An arrow points from one block to another. Its optional label describes when the transition happens, in the developer's own words.
+
+- “If the configuration file exists”
+- “When the connection is established”
+- “After processing all pending requests”
+- “If the operation fails three consecutive times”
+
+Multiple outgoing arrows express a branch. An arrow back to an earlier block expresses a loop. Both use the same visual vocabulary as a straight sequence of operations.
+
+## Two ways to explore a program
+
+**Follow an arrow** to answer “What happens next?” This traces behavior within the current flow.
+
+**Open a container** to answer “How does this work?” This reveals the next level of detail.
+
+For example, the main flow of an application might fit on one line.
+
+```text
+Initialize → Run application → Shut down
+```
+
+Opening **Initialize** reveals a more detailed sequence.
+
+```text
+Load configuration → Initialize logger → Connect to server
+```
+
+Opening **Connect to server** reveals another.
+
+```text
+Resolve address → Open socket → Authenticate → Start session
+```
+
+Each level tells a complete story at its own scale. A developer investigating authentication can drill down twice. A developer reviewing startup and shutdown can stay at the top.
+
+## Reusing a flow
+
+Suppose a program can preview a CSV file or import its records. Both commands need to read and validate the file. Once validation succeeds, the commands do different things.
+
+```text
+Read command
+  ├─ Preview requested → Read CSV ─ File is valid → Show preview
+  └─ Import requested  → Read CSV ─ File is valid → Save records
+```
+
+Expand either **Read CSV** reference below to follow the successful path. Both references open the same sequence of operations. The next step depends on where the flow was used.
+
+export const ReadCsv = () => (
+  <ol>
+    <li>Open the file.</li>
+    <li>Once the file opens, parse the rows.</li>
+    <li>Once the rows are parsed, check the required columns.</li>
+  </ol>
+)
+
+<details>
+  <summary>Preview requested → <strong>Read CSV</strong></summary>
+  <ReadCsv />
+  <p>File is valid → <strong>Show preview</strong></p>
+</details>
+
+<details>
+  <summary>Import requested → <strong>Read CSV</strong></summary>
+  <ReadCsv />
+  <p>File is valid → <strong>Save records</strong></p>
+</details>
+
+### One definition, many references
+
+The **flow definition** owns the shared name, internal blocks, transitions, and internal layout. Editing the validation step through either reference changes what both commands see.
+
+Each **flow reference** represents one use of that definition. It owns its position on the parent canvas and has its own incoming and outgoing connections. Moving the preview reference leaves the import reference in place.
+
+This distinction matters even when the references look identical. It is the same distinction a programmer makes between a function definition and its call sites.
+
+Reuse also means the project forms a graph. A flow such as **Establish connection** might appear in initialization, connection recovery, and server switching. It has no single parent. The editor should remember which reference the developer opened so that going back restores the correct canvas, position, and zoom.
+
+## An open design question — how a flow returns
+
+The program has one entry point. A useful starting convention is to give each reusable flow one designated starting block as well. The harder question is how a flow communicates its result to the caller.
+
+Consider **Authenticate user**. Its internal flow can determine whether the credentials are valid, but the caller decides what to do with that result.
+
+```text
+Authenticate user
+  ├─ Successful       → Open dashboard
+  ├─ Invalid password → Ask again
+  ├─ Server offline   → Enter offline mode
+  └─ User cancelled   → Return to welcome screen
+```
+
+Another caller might end the operation when the server is offline. That difference belongs in the caller's outgoing arrows. The authentication flow can remain shared.
+
+One option is to let a flow declare **named outcomes**. An internal block can indicate which outcome it produces, and each caller can associate that outcome with an outgoing arrow. No additional shape is necessary.
+
+For an initial version, free-text labels may be enough. Explicit outcomes become valuable when developers want the editor to detect cases a caller has forgotten to handle.
+
+## Designing incrementally
+
+The editor should support both ways a design can emerge.
+
+### Start with the main flow
+
+1. Add an atomic block called **Process incoming request**.
+2. Connect it to the surrounding operations and continue designing the program.
+3. When request processing needs more detail, convert the block into a container.
+4. Preserve its name, description, position, and existing arrows.
+5. Open the new flow and describe the internal steps.
+
+### Start with existing pieces
+
+1. Turn a proof of concept into a standalone flow.
+2. Reference that flow wherever the program needs it.
+3. When an existing sequence of blocks proves useful elsewhere, extract it into a reusable flow while preserving the surrounding connections.
+4. If one use eventually needs different behavior, make an independent copy explicitly. Other references continue to use the original definition.
+
+## Proposed scope
+
+### Core modeling
+
+- One main flow with a designated entry point
+- Atomic and container blocks with free-text descriptions
+- One-way arrows with optional free-text labels
+- Nested flows with no fixed depth limit
+- Multiple references to one shared flow definition
+
+### Navigation and organization
+
+- Open a container and return to the exact place it was opened from
+- Show the current navigation path with breadcrumbs
+- Remember the position and zoom of each canvas
+- Search across blocks and flows
+- Browse a library of reusable flows and find every use of a definition
+
+### Design assistance
+
+- Convert an atomic block into a container
+- Extract a selection of blocks into a reusable flow
+- Make an independent copy of a shared flow
+- Flag unreachable blocks, unused flows, and unfinished sections
+- Warn when a chain of references leads back to the same flow
+
+An ordinary loop follows arrows within a flow. Recursive containment occurs when a flow references itself, directly or indirectly. The editor should distinguish the two so a retry loop does not trigger a recursion warning.
+
+### Outside the initial scope
+
+Code generation, execution, simulation, typed variables, and formal condition expressions can wait. The immediate goal is to let developers organize incomplete ideas and reason about program behavior while the implementation is still open.
+
+## How to evaluate an existing tool
+
+Useful search terms include **hierarchical flowchart editor**, **reusable subflows**, **UML submachine states**, and **BPMN call activities**. The most revealing test is to recreate the CSV example.
+
+1. Define **Read CSV** once and place it in two branches of the main flow.
+2. Give the two references different outgoing arrows.
+3. Open one reference and add a validation step.
+4. Open the other and verify that the new step appears there too.
+5. Return to the main flow and verify that each branch still leads to its own destination.
+
+A tool that passes this test supports the central design requirement. **Shared behavior can evolve in one place while each caller retains control over what happens next.**

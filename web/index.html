@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Flow Designer</title>
+    <link rel="icon" href="/brand.svg" />
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <img src="/brand.svg" alt="" width="32" height="32" /><span>Flow Designer</span>
+      </div>
+      <i></i>
+      <button id="project" data-action="projects"></button>
+      <span id="status" role="status">Loading…</span>
+      <div class="spacer"></div>
+      <button class="icon" data-action="undo" data-icon="undo-2" title="Undo (Ctrl+Z)" disabled></button>
+      <button
+        class="icon"
+        data-action="redo"
+        data-icon="redo-2"
+        title="Redo (Ctrl+Shift+Z)"
+        disabled
+      ></button>
+      <i></i>
+      <button class="border" data-action="import" data-icon="download" title="Import a project">
+        Import
+      </button>
+      <button class="primary" data-action="export" data-icon="upload" title="Export project">Export</button>
+      <input type="file" id="file" accept=".flow,.zip,application/zip" hidden />
+    </header>
+    <main>
+      <aside>
+        <div class="side-title">
+          Explorer<button
+            class="icon"
+            data-icon="panel-left-close"
+            data-action="toggle"
+            title="Hide explorer"
+          ></button>
+        </div>
+        <label class="search"
+          ><span data-icon="search"></span
+          ><input
+            id="search"
+            type="search"
+            placeholder="Search flows and blocks"
+            aria-label="Search flows and blocks"
+          /><kbd>/</kbd></label
+        >
+        <div id="tree"></div>
+        <div id="foot">
+          <button id="checks" data-action="checks"></button>
+          <button data-action="help" data-icon="keyboard">Keyboard shortcuts</button>
+        </div>
+      </aside>
+      <section id="editor" aria-label="Flow editor">
+        <div id="canvas" tabindex="0" aria-label="Flow canvas">
+          <div id="world">
+            <svg id="wires" width="1" height="1"></svg>
+            <div id="labels"></div>
+            <div id="nodes"></div>
+          </div>
+          <div id="marquee" hidden></div>
+        </div>
+        <div id="trail"></div>
+        <div id="count"></div>
+        <div id="tools" class="float">
+          <button class="icon" data-action="select" data-icon="mouse-pointer-2" title="Select (V)"></button>
+          <button class="icon" data-action="hand" data-icon="hand" title="Pan (H or hold Space)"></button>
+          <button
+            class="icon"
+            data-action="connect"
+            data-icon="move-up-right"
+            title="Draw arrow (C)"
+          ></button>
+          <i></i>
+          <button data-action="add" data-icon="square-plus" title="Add block (B)">Block</button>
+          <button data-action="insert" data-icon="layers" title="Insert a flow reference">
+            Flow<span data-icon="chevron-down"></span>
+          </button>
+        </div>
+        <div id="zoom" class="float">
+          <button class="icon" data-action="minus" data-icon="minus" title="Zoom out"></button>
+          <button data-action="reset" title="Reset zoom to 100%">100%</button>
+          <button class="icon" data-action="plus" data-icon="plus" title="Zoom in"></button>
+          <i></i>
+          <button class="icon" data-icon="scan" data-action="fit" title="Fit to view (F)"></button>
+        </div>
+        <div id="map" class="float" title="Click to navigate"></div>
+        <div id="selection" class="float" hidden></div>
+        <div id="empty" hidden></div>
+        <div id="hint" hidden></div>
+        <div id="toast" role="status" hidden></div>
+      </section>
+    </main>
+    <div id="menu" class="float" hidden></div>
+    <dialog></dialog>
+  </body>
+</html>
