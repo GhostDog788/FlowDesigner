@@ -19,6 +19,18 @@ The Python 3.11+ server uses the standard library and listens on the local machi
 
 A new database opens **CSV Processor**. Select the lower **Read CSV** block. Properties identifies the **Import** branch and shows **File is valid → Save records**. Select **2 uses** to compare the **Preview** branch. Both placements share the steps inside Read CSV. Each has its own position and outgoing arrows.
 
+### Explore Flight 417
+
+Open the project menu and choose **Import project…** to load [Flight 417](examples/flight-417.flow) as a separate project. If it already appears in the menu, just select it.
+
+A cancelled flight leaves Mira and Leo looking for two seats to Amsterdam. Open **Rebook flight → Find seats → Check itinerary** to see why the nonstop fails. Follow **Sold out** back to the search, or explore **Refund fare → Post refund** to see what happens when a payment reply goes missing. The four placements of **Send update** share the same contact and retry rules.
+
+### Explore FileGuard
+
+Select **FileGuard** in the project menu or choose **Import project…** and load [fileguard.flow](examples/fileguard.flow). Follow **Inspect open → Assess file → Ask scanner → Scan content** to see how a fictional Windows file-system minifilter handles a read-only request for `Invoice.pdf`. Then explore **Track change** to see why saving the file invalidates the previous scan.
+
+The diagram draws on [Microsoft’s Scanner sample](https://learn.microsoft.com/en-us/samples/microsoft/windows-driver-samples/scanner-file-system-minifilter-driver/) and the [FltSendMessage timeout behavior](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/fltkernel/nf-fltkernel-fltsendmessage). FileGuard’s cache, single retry and decision to deny unverified reads in the protected inbox are example policy choices. The project runs no driver and scans no files.
+
 ### Read a flow
 
 - A blue frame marks a block. A purple frame and ↗ mark a reusable flow. Click the left chevron to expand a description in place. Each placement expands independently.
