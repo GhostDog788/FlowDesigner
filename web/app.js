@@ -1,4 +1,5 @@
 import { setupPanels } from './panels.js'
+import { openReview } from './review.js'
 import {
   operationGroups,
   operationKey,
@@ -1259,7 +1260,36 @@ function shortcuts() {
   }
 }
 
+function review(mode) {
+  openReview({
+    mode, modal, project, flow, request,
+    prepare: async () => {
+      await flush()
+      return key()
+    },
+    apply: async (base, operations, proposed) => {
+      if (hasUnsavedChanges() || base.id !== workspace.id || base.revision !== workspace.revision)
+        throw Error('This project changed. Open the preview again.')
+      const result = await request('patch', { ...base, operations })
+      snapshot()
+      workspace.revision = result.revision
+      workspace.project = project = proposed
+      clearSelection()
+      previousView = null
+      render()
+      if (operations.some((o) => o.op === 'layout' && (!o.flow || o.flow === flow.id))) {
+        view = centeredView(fit(scene, canvas, true))
+        updateView()
+      }
+      toast('Changes applied. Use Undo to restore the previous version.')
+    },
+  })
+}
+
 const actions = {
+  review: () => review('batch'),
+  outline: () => review('text'),
+  layout: () => review('layout'),
   recover: async () => {
     try {
       download(await request('recovery', { project }), '-draft')
@@ -1304,6 +1334,7 @@ const actions = {
           (previousView ? button('previous', 'undo-2', 'Previous view') : '') +
           button('reset', 'crosshair', 'Reset zoom') +
           button('map', 'panel-top-open', mapVisible ? 'Hide minimap' : 'Show minimap')) +
+        button('layout', 'network', 'Auto layout…') +
         button('checks', 'circle-check', 'Checks') +
         button('help', 'keyboard', 'Keyboard shortcuts'),
     ),
@@ -1415,6 +1446,9 @@ const actions = {
         '<hr>' +
         button('new', 'plus', 'New project') +
         button('rename', 'pencil', 'Rename project') +
+        '<hr>' +
+        button('outline', 'file-text', 'Text outline…') +
+        button('review', 'git-branch', 'Review changes…') +
         '<hr>' +
         button('import', 'download', 'Import project…') +
         button('export', 'upload', 'Export .flow') +

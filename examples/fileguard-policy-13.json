@@ -1,0 +1,797 @@
+[
+  {
+    "op": "update_block",
+    "flow": "main",
+    "id": "events",
+    "name": "Dispatch event",
+    "icon": "split",
+    "description": "Invoice.pdf is at generation 7. Start an open under policy 12. While the scanner is working, follow Policy update to activate revision 13. Then return to Inspect open and follow the old reply.\n\nCompare that with a rejected update, where policy 12 stays active. Events may overlap."
+  },
+  {
+    "op": "add_block",
+    "flow": "main",
+    "id": "refresh",
+    "ref": "refresh",
+    "x": 0,
+    "y": -445
+  },
+  {
+    "op": "add_arrow",
+    "flow": "main",
+    "id": "new-policy",
+    "source": "events",
+    "target": "refresh",
+    "label": "Policy update",
+    "description": "An administrator proposes a new inbox policy while FG-104 is waiting for a verdict."
+  },
+  {
+    "op": "add_arrow",
+    "flow": "main",
+    "id": "policy-ready",
+    "source": "refresh",
+    "target": "events",
+    "label": "Resumed",
+    "description": "Continue with the revision that actually became active. A rejected update does not invalidate existing decisions."
+  },
+  {
+    "op": "remove_arrow",
+    "flow": "main",
+    "id": "e7"
+  },
+  {
+    "op": "add_block",
+    "flow": "main",
+    "id": "rollback",
+    "name": "Record failure",
+    "icon": "triangle-alert",
+    "description": "Keep the original startup error and identify which resources were acquired. Skip policy updates during rollback. Release only the resources that exist.",
+    "x": 0,
+    "y": 185
+  },
+  {
+    "op": "add_arrow",
+    "flow": "main",
+    "id": "failed-start",
+    "source": "load",
+    "target": "rollback",
+    "label": "Startup failed"
+  },
+  {
+    "op": "add_arrow",
+    "flow": "main",
+    "id": "cleanup",
+    "source": "rollback",
+    "target": "stop",
+    "label": "Roll back"
+  },
+  {
+    "op": "add_flow",
+    "flow": "refresh",
+    "name": "Refresh policy",
+    "icon": "settings",
+    "description": "A policy change must never leave the inbox without a usable revision. Try a successful move from 12 to 13 and then a second delivery of the same revision."
+  },
+  {
+    "op": "add_block",
+    "flow": "refresh",
+    "id": "read",
+    "name": "Read candidate",
+    "icon": "file-text",
+    "description": "Read the proposed revision and the inbox rules into a separate candidate. Continue using the last published rules meanwhile.",
+    "x": -350,
+    "y": -145
+  },
+  {
+    "op": "add_block",
+    "flow": "refresh",
+    "id": "check",
+    "name": "Check revision",
+    "icon": "list-checks",
+    "description": "Require a complete, supported policy with a revision newer than the active one. A repeat of revision 13 is ignored.",
+    "x": 0,
+    "y": -145
+  },
+  {
+    "op": "add_block",
+    "flow": "refresh",
+    "id": "publish",
+    "name": "Switch policy",
+    "icon": "repeat",
+    "description": "Recheck the active revision at publication. Publish the complete policy as a single change. Requests already in progress still carry the revision they started with.",
+    "x": 350,
+    "y": -145
+  },
+  {
+    "op": "add_block",
+    "flow": "refresh",
+    "id": "keep",
+    "name": "Keep current",
+    "icon": "shield-check",
+    "description": "Continue using the active policy. Record a reason such as incomplete rules, duplicate revision or a superseding update. No cache reset is needed.",
+    "x": -350,
+    "y": 145
+  },
+  {
+    "op": "add_block",
+    "flow": "refresh",
+    "id": "expire",
+    "name": "Retire old hits",
+    "icon": "database",
+    "description": "Old decisions immediately stop matching because their revision differs. Retire those entries in the background. The file generation stays at 7.",
+    "x": 350,
+    "y": 145
+  },
+  {
+    "op": "add_block",
+    "flow": "refresh",
+    "id": "record",
+    "ref": "audit",
+    "x": 0,
+    "y": 145
+  },
+  {
+    "op": "add_arrow",
+    "flow": "refresh",
+    "id": "candidate",
+    "source": "read",
+    "target": "check",
+    "label": "Loaded"
+  },
+  {
+    "op": "add_arrow",
+    "flow": "refresh",
+    "id": "missing",
+    "source": "read",
+    "target": "keep",
+    "label": "Incomplete"
+  },
+  {
+    "op": "add_arrow",
+    "flow": "refresh",
+    "id": "newer",
+    "source": "check",
+    "target": "publish",
+    "label": "New revision"
+  },
+  {
+    "op": "add_arrow",
+    "flow": "refresh",
+    "id": "old",
+    "source": "check",
+    "target": "keep",
+    "label": "Rejected"
+  },
+  {
+    "op": "add_arrow",
+    "flow": "refresh",
+    "id": "race",
+    "source": "publish",
+    "target": "keep",
+    "label": "Superseded"
+  },
+  {
+    "op": "add_arrow",
+    "flow": "refresh",
+    "id": "success",
+    "source": "publish",
+    "target": "expire",
+    "label": "Activated"
+  },
+  {
+    "op": "add_arrow",
+    "flow": "refresh",
+    "id": "ok",
+    "source": "expire",
+    "target": "record",
+    "label": "Revision 13"
+  },
+  {
+    "op": "add_arrow",
+    "flow": "refresh",
+    "id": "unchanged",
+    "source": "keep",
+    "target": "record",
+    "label": "Unchanged"
+  },
+  {
+    "op": "remove_arrow",
+    "flow": "open",
+    "id": "e5"
+  },
+  {
+    "op": "add_arrow",
+    "flow": "open",
+    "id": "record-allow",
+    "source": "judge",
+    "target": "audit",
+    "label": "Allowed",
+    "description": "Record the actual policy revision and whether the decision came from a hit, a first scan or a retry. Queueing the event never changes the access decision."
+  },
+  {
+    "op": "update_arrow",
+    "flow": "open",
+    "id": "e6",
+    "label": "Blocked",
+    "description": "Deny a confirmed threat or an unverified read under the active inbox policy. Only the first is a detection."
+  },
+  {
+    "op": "update_block",
+    "flow": "open",
+    "id": "post",
+    "description": "Preserve existing file-system errors and reparse results. For a successful, eligible open, start one request deadline and record the policy active at admission. The application has yet to receive its handle."
+  },
+  {
+    "op": "update_block",
+    "flow": "assess",
+    "id": "request",
+    "x": -40
+  },
+  {
+    "op": "update_block",
+    "flow": "assess",
+    "id": "validate",
+    "x": 390
+  },
+  {
+    "op": "update_block",
+    "flow": "assess",
+    "id": "use",
+    "name": "Read cached result",
+    "description": "A hit includes the evidence that identifies the stream, generation and policy revision. Carry those fields to the final decision so a concurrent update cannot turn a stale hit into an allow."
+  },
+  {
+    "op": "update_block",
+    "flow": "assess",
+    "id": "decide",
+    "name": "Commit decision",
+    "description": "Check that both the file and policy still match at the decision point. A late mismatch is Unknown. Only a verified Clean result allows this read. Keep a Threat finding distinct from an unavailable or stale result."
+  },
+  {
+    "op": "update_block",
+    "flow": "assess",
+    "id": "save",
+    "name": "Cache verdict",
+    "description": "Publish a conclusive reply only while both the file generation and policy revision are current. A subsequent write or update must invalidate the hit. Never publish an Unknown result."
+  },
+  {
+    "op": "remove_arrow",
+    "flow": "assess",
+    "id": "e6"
+  },
+  {
+    "op": "add_block",
+    "flow": "assess",
+    "id": "renew",
+    "name": "Rebuild request",
+    "icon": "repeat",
+    "description": "FG-104 used generation 7 and policy 12. Capture a new snapshot for FG-105 using the current file and policy 13. Keep the original open deadline. A second invalidation exhausts the shared retry budget.",
+    "x": 175,
+    "y": -402
+  },
+  {
+    "op": "add_arrow",
+    "flow": "assess",
+    "id": "outdated",
+    "source": "validate",
+    "target": "renew",
+    "label": "Retry granted",
+    "description": "Only one retry is available for this open, even if the policy and the document both changed."
+  },
+  {
+    "op": "add_arrow",
+    "flow": "assess",
+    "id": "rescan",
+    "source": "renew",
+    "target": "request",
+    "label": "Fresh request",
+    "description": "Use a new request ID. Ask scanner handles a snapshot that cannot be collected in time."
+  },
+  {
+    "op": "update_arrow",
+    "flow": "assess",
+    "id": "e8",
+    "label": "Unverified",
+    "description": "A mismatched reply, exhausted retry or inconclusive scan cannot produce a usable verdict."
+  },
+  {
+    "op": "update_arrow",
+    "flow": "assess",
+    "id": "e10",
+    "description": "Return the final outcome and the policy revision used. A refresh that wins the race before commitment prevents stale evidence from authorizing the read."
+  },
+  {
+    "op": "remove_block",
+    "flow": "cache",
+    "id": "match"
+  },
+  {
+    "op": "add_block",
+    "flow": "cache",
+    "id": "fresh",
+    "ref": "freshness",
+    "x": 350,
+    "y": -140
+  },
+  {
+    "op": "add_arrow",
+    "flow": "cache",
+    "id": "candidate",
+    "source": "lookup",
+    "target": "fresh",
+    "label": "Found"
+  },
+  {
+    "op": "add_arrow",
+    "flow": "cache",
+    "id": "missed",
+    "source": "fresh",
+    "target": "miss",
+    "label": "Stale"
+  },
+  {
+    "op": "add_arrow",
+    "flow": "cache",
+    "id": "reuse",
+    "source": "fresh",
+    "target": "end",
+    "label": "Current"
+  },
+  {
+    "op": "update_block",
+    "flow": "cache",
+    "id": "lookup",
+    "x": -35,
+    "name": "Find verdict",
+    "description": "Fetch an unexpired, conclusive verdict for this exact stream identity. A missing or expired entry is a miss. A candidate must still pass the shared revision check."
+  },
+  {
+    "op": "update_arrow",
+    "flow": "cache",
+    "id": "e3",
+    "label": "No valid entry"
+  },
+  {
+    "op": "update_block",
+    "flow": "cache",
+    "id": "miss",
+    "name": "Require scan",
+    "description": "An old decision for generation 7 under policy 12 does not cover generation 7 under policy 13. Request a fresh snapshot. A write in progress must settle before the deadline."
+  },
+  {
+    "op": "add_flow",
+    "flow": "freshness",
+    "name": "Check freshness",
+    "icon": "shield-check",
+    "description": "One rule for both cached decisions and live replies. Compare the evidence against the same stream and a consistent view of the active policy. The caller decides whether a stale result means a miss or a retry."
+  },
+  {
+    "op": "add_block",
+    "flow": "freshness",
+    "id": "read",
+    "name": "Read current state",
+    "icon": "database",
+    "description": "Capture the active revision, stream identity, generation and writer state together. In the policy refresh scenario the current pair is generation 7 and revision 13.",
+    "x": -350,
+    "y": -130
+  },
+  {
+    "op": "add_block",
+    "flow": "freshness",
+    "id": "stream",
+    "name": "Same content?",
+    "icon": "file-text",
+    "description": "Require a matching stream, the same generation and no write in progress. A write from generation 7 to 8 fails here even if policy 13 is unchanged.",
+    "x": 0,
+    "y": -130
+  },
+  {
+    "op": "add_block",
+    "flow": "freshness",
+    "id": "rules",
+    "name": "Same policy?",
+    "icon": "settings",
+    "description": "Compare the policy revision on the evidence with the current revision. The old policy 12 reply for FG-104 fails here even though Invoice.pdf has not changed.",
+    "x": 350,
+    "y": -130
+  },
+  {
+    "op": "add_block",
+    "flow": "freshness",
+    "id": "stale",
+    "name": "Return stale",
+    "icon": "triangle-alert",
+    "description": "Record whether content, policy or both changed. The caller must discard this result. Staleness alone never counts as a threat.",
+    "x": 0,
+    "y": 145
+  },
+  {
+    "op": "add_block",
+    "flow": "freshness",
+    "id": "valid",
+    "name": "Return current",
+    "icon": "list-checks",
+    "description": "Return the evidence with its generation and policy revision. The final decision still checks both at commitment.",
+    "x": 350,
+    "y": 145
+  },
+  {
+    "op": "add_arrow",
+    "flow": "freshness",
+    "id": "ready",
+    "source": "read",
+    "target": "stream",
+    "label": "Captured"
+  },
+  {
+    "op": "add_arrow",
+    "flow": "freshness",
+    "id": "same",
+    "source": "stream",
+    "target": "rules",
+    "label": "Stable"
+  },
+  {
+    "op": "add_arrow",
+    "flow": "freshness",
+    "id": "changed",
+    "source": "stream",
+    "target": "stale",
+    "label": "Changed"
+  },
+  {
+    "op": "add_arrow",
+    "flow": "freshness",
+    "id": "superseded",
+    "source": "rules",
+    "target": "stale",
+    "label": "Old rules"
+  },
+  {
+    "op": "add_arrow",
+    "flow": "freshness",
+    "id": "current",
+    "source": "rules",
+    "target": "valid",
+    "label": "Current"
+  },
+  {
+    "op": "add_arrow",
+    "flow": "freshness",
+    "id": "yes",
+    "source": "valid",
+    "target": "end",
+    "label": "Current"
+  },
+  {
+    "op": "add_arrow",
+    "flow": "freshness",
+    "id": "no",
+    "source": "stale",
+    "target": "end",
+    "label": "Stale"
+  },
+  {
+    "op": "remove_block",
+    "flow": "verify",
+    "id": "version"
+  },
+  {
+    "op": "add_block",
+    "flow": "verify",
+    "id": "fresh",
+    "ref": "freshness",
+    "x": 350,
+    "y": -135
+  },
+  {
+    "op": "add_arrow",
+    "flow": "verify",
+    "id": "evidence",
+    "source": "match",
+    "target": "fresh",
+    "label": "Matched"
+  },
+  {
+    "op": "add_arrow",
+    "flow": "verify",
+    "id": "accept",
+    "source": "fresh",
+    "target": "end",
+    "label": "Accepted"
+  },
+  {
+    "op": "add_arrow",
+    "flow": "verify",
+    "id": "retry",
+    "source": "fresh",
+    "target": "budget",
+    "label": "Stale"
+  },
+  {
+    "op": "update_block",
+    "flow": "verify",
+    "id": "match",
+    "x": -55,
+    "name": "Match attempt",
+    "description": "Check the response against the exact request ID and revision that were sent. A reply for FG-104 cannot answer FG-105. A correctly tagged reply still needs a separate check against the current policy."
+  },
+  {
+    "op": "update_block",
+    "flow": "verify",
+    "id": "budget",
+    "name": "Retry available?",
+    "description": "Allow a single replacement attempt across all causes. If the file is stable, the original deadline permits another scan and no retry has been used, reserve the retry. Otherwise return Unknown."
+  },
+  {
+    "op": "update_arrow",
+    "flow": "verify",
+    "id": "e8",
+    "label": "Retry once"
+  },
+  {
+    "op": "update_arrow",
+    "flow": "verify",
+    "id": "e7",
+    "label": "Spent"
+  },
+  {
+    "op": "update_arrow",
+    "flow": "verify",
+    "id": "e4",
+    "description": "An unrelated or incorrectly tagged response is invalid. It never qualifies for a freshness retry."
+  },
+  {
+    "op": "update_block",
+    "flow": "service",
+    "id": "message",
+    "name": "Send snapshot",
+    "description": "Send the attempt ID, file generation, policy revision and bounded snapshot to the scanner. FG-104 carries revision 12. A replacement FG-105 carries revision 13 and inherits the remaining time."
+  },
+  {
+    "op": "update_block",
+    "flow": "service",
+    "id": "reply",
+    "name": "Check arrival",
+    "description": "Compare completion time with the original open deadline. A timely response proceeds to Verify reply. A late one is discarded even if its verdict is Clean."
+  },
+  {
+    "op": "update_block",
+    "flow": "service",
+    "id": "wait",
+    "name": "Expire attempt",
+    "description": "Record whether delivery, reply or processing exhausted the deadline. Close the active attempt and discard late messages. A timeout supplies no verdict."
+  },
+  {
+    "op": "add_arrow",
+    "flow": "service",
+    "id": "late",
+    "source": "reply",
+    "target": "wait",
+    "label": "Late reply"
+  },
+  {
+    "op": "update_arrow",
+    "flow": "service",
+    "id": "e8",
+    "label": "On time"
+  },
+  {
+    "op": "update_arrow",
+    "flow": "service",
+    "id": "e6",
+    "label": "No response"
+  },
+  {
+    "op": "update_block",
+    "flow": "scan",
+    "id": "rules",
+    "name": "Run revision",
+    "description": "Run the requested revision on the entire sample. To explore the retry, let revision 12 report Clean for Invoice.pdf and let a synthetic rule introduced in revision 13 match on FG-105. A missing revision cannot produce a clean reply."
+  },
+  {
+    "op": "add_arrow",
+    "flow": "scan",
+    "id": "no-policy",
+    "source": "read",
+    "target": "unknown",
+    "label": "Rules missing",
+    "description": "If the requested policy revision is unavailable, report Unknown. Never silently substitute a different revision."
+  },
+  {
+    "op": "update_arrow",
+    "flow": "scan",
+    "id": "e1",
+    "label": "Ready"
+  },
+  {
+    "op": "update_block",
+    "flow": "scan",
+    "id": "threat",
+    "name": "Report match",
+    "description": "For this fictional example, rule INV-13 matches the retried invoice. Return the rule ID, attempted revision, generation and verdict. Leave the file untouched."
+  },
+  {
+    "op": "remove_block",
+    "flow": "deny",
+    "id": "unknown"
+  },
+  {
+    "op": "add_block",
+    "flow": "deny",
+    "id": "explain",
+    "ref": "unverified",
+    "x": 0,
+    "y": 145
+  },
+  {
+    "op": "add_arrow",
+    "flow": "deny",
+    "id": "no-proof",
+    "source": "reason",
+    "target": "explain",
+    "label": "Unknown"
+  },
+  {
+    "op": "add_arrow",
+    "flow": "deny",
+    "id": "hold",
+    "source": "explain",
+    "target": "cancel",
+    "label": "Policy hold"
+  },
+  {
+    "op": "update_block",
+    "flow": "deny",
+    "id": "threat",
+    "name": "Record detection",
+    "description": "Only a confirmed, current match creates a finding. The sample detection carries rule INV-13, attempt FG-105 and policy revision 13."
+  },
+  {
+    "op": "update_arrow",
+    "flow": "deny",
+    "id": "e3",
+    "label": "Confirmed"
+  },
+  {
+    "op": "add_flow",
+    "flow": "unverified",
+    "name": "Explain denial",
+    "icon": "triangle-alert",
+    "description": "Classify an unverified read without claiming a malware detection. All branches return a reason to Deny open. The existing audit flow records that reason once."
+  },
+  {
+    "op": "add_block",
+    "flow": "unverified",
+    "id": "classify",
+    "name": "What failed?",
+    "icon": "split",
+    "description": "Use the reason captured by the assessment. Distinguish an unavailable service, evidence that changed twice, and a response that cannot be trusted.",
+    "x": -350,
+    "y": 0
+  },
+  {
+    "op": "add_block",
+    "flow": "unverified",
+    "id": "offline",
+    "name": "Scanner offline",
+    "icon": "plug",
+    "description": "The scanner disconnected or the original deadline expired. Record the failed stage and elapsed time for the service owner.",
+    "x": 0,
+    "y": -205
+  },
+  {
+    "op": "add_block",
+    "flow": "unverified",
+    "id": "changed",
+    "name": "Evidence changed",
+    "icon": "repeat",
+    "description": "The retry was spent or a final check caught a change. Record the old and current file generation and policy revision.",
+    "x": 0,
+    "y": 0
+  },
+  {
+    "op": "add_block",
+    "flow": "unverified",
+    "id": "bad",
+    "name": "Invalid result",
+    "icon": "mail",
+    "description": "The reply was incomplete, inconclusive or for a different attempt. Record only the reason and request identity.",
+    "x": 0,
+    "y": 205
+  },
+  {
+    "op": "add_block",
+    "flow": "unverified",
+    "id": "return",
+    "name": "Return reason",
+    "icon": "flag",
+    "description": "Attach the classification to the denied open. Keep the detection counter unchanged and let the caller produce the audit record.",
+    "x": 350,
+    "y": 0
+  },
+  {
+    "op": "add_arrow",
+    "flow": "unverified",
+    "id": "offline",
+    "source": "classify",
+    "target": "offline",
+    "label": "Unavailable"
+  },
+  {
+    "op": "add_arrow",
+    "flow": "unverified",
+    "id": "changed",
+    "source": "classify",
+    "target": "changed",
+    "label": "Stale"
+  },
+  {
+    "op": "add_arrow",
+    "flow": "unverified",
+    "id": "bad",
+    "source": "classify",
+    "target": "bad",
+    "label": "Invalid"
+  },
+  {
+    "op": "add_arrow",
+    "flow": "unverified",
+    "id": "availability",
+    "source": "offline",
+    "target": "return",
+    "label": "Service"
+  },
+  {
+    "op": "add_arrow",
+    "flow": "unverified",
+    "id": "state",
+    "source": "changed",
+    "target": "return",
+    "label": "State"
+  },
+  {
+    "op": "add_arrow",
+    "flow": "unverified",
+    "id": "format",
+    "source": "bad",
+    "target": "return",
+    "label": "Response"
+  },
+  {
+    "op": "update_block",
+    "flow": "audit",
+    "id": "pack",
+    "name": "Build timeline",
+    "description": "Correlate attempts FG-104 and FG-105 with the original open. Include the outcome, reason, file generation and policy revision. For refresh events include the previous and resulting revisions. Omit paths and file contents."
+  },
+  {
+    "op": "update_block",
+    "flow": "audit",
+    "id": "write",
+    "name": "Deliver event",
+    "description": "A background consumer publishes the event. A failed delivery increments the loss counter without changing the original I/O result."
+  },
+  {
+    "op": "update_block",
+    "flow": "audit",
+    "id": "drop",
+    "name": "Count drops",
+    "description": "Count a full queue separately from a downstream publication failure. Include both counters in the next health summary without recursively queueing a new failure event."
+  },
+  {
+    "op": "add_arrow",
+    "flow": "audit",
+    "id": "published",
+    "source": "write",
+    "target": "end",
+    "label": "Published"
+  },
+  {
+    "op": "add_arrow",
+    "flow": "audit",
+    "id": "delivery-failed",
+    "source": "write",
+    "target": "drop",
+    "label": "Publish failed"
+  }
+]

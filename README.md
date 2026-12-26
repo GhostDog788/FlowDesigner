@@ -31,6 +31,20 @@ Select **FileGuard** in the project menu or choose **Import project…** and loa
 
 The diagram draws on [Microsoft’s Scanner sample](https://learn.microsoft.com/en-us/samples/microsoft/windows-driver-samples/scanner-file-system-minifilter-driver/) and the [FltSendMessage timeout behavior](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/fltkernel/nf-fltkernel-fltsendmessage). FileGuard’s cache, single retry and decision to deny unverified reads in the protected inbox are example policy choices. The project runs no driver and scans no files.
 
+### Review AI edits and arrange a flow
+
+Open the project menu → **Text outline…** to copy a flow or the whole project. Under **Review changes…**, drop a JSON file or click **Choose proposal file**, then click **Preview changes**. You can also choose **Paste JSON**.
+
+**Recent files** keeps the three most recently opened proposal files for each flow in this browser. Select a saved copy to reuse it. If the file changed on disk, choose it again to update the copy. **Clear list** forgets this flow’s copies and leaves the originals untouched.
+
+The default **Changes** view highlights additions, removals and edits together. **Before** shows the saved diagram and **After** shows the proposal, both without highlights. Try [the example batch](examples/fileguard-review.json) with FileGuard. It adds a failure path to the shared **Audit event** flow.
+
+Use **Full preview** to explore the diagram without editing it. Drag to pan, scroll or pinch to zoom, and follow the ↗ button into a reusable flow. Click a step, arrow or change count to inspect it. In **Changes**, choose **Details** to see the list of edits for this flow. Press Esc to return to the review before applying.
+
+Choose **View options (…) → Auto layout…** to preview a new arrangement of the current diagram. One Undo reverses the entire browser edit.
+
+Run `python3 flow.py read` to inspect the active project or `python3 flow.py read --file examples/fileguard.flow` to work offline. The [automation guide](docs/automation.md) covers creating projects, editing blocks and arrows, validating, sending proposals, and using the local HTTP API.
+
 ### Read a flow
 
 - A blue frame marks a block. A purple frame and ↗ mark a reusable flow. Click the left chevron to expand a description in place. Each placement expands independently.
@@ -106,6 +120,8 @@ The optional browser regression test uses Chromium through Playwright. Install t
 Run `uv run --with playwright python -m tests.reading` for branch navigation, keyboard editing, responsive layouts, draft recovery and a 30-step diagram with a library of 200 additional definitions. For Firefox, install it with `uv run --with playwright python -m playwright install firefox` and run `uv run --with playwright python -m tests.reading firefox`.
 
 To stress-test the arrow router alone, run `node tests/routing.mjs` with Node.js 22 or later. It checks arrow direction, card clearance, parallel paths, loops, narrow gaps and obstacle changes during a drag. The application itself does not require Node.js.
+
+Run `uv run --with playwright python -m tests.review` and `uv run --with playwright python -m tests.review firefox` to exercise review, cancellation, applying a batch, undo, stale revisions, phone sizing and automatic layout of both bundled projects. The standard unit suite also exercises offline files, the CLI, concurrent writes, randomized graphs and a 3,000-step cycle.
 
 ## Bundled assets
 

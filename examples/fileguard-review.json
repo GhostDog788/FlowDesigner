@@ -1,0 +1,25 @@
+[
+  {
+    "op": "update_block",
+    "flow": "audit",
+    "id": "drop",
+    "name": "Count drops",
+    "description": "Increment the dropped-event counter for a full queue or a failed publish. Keep the original file decision unchanged."
+  },
+  {
+    "op": "add_arrow",
+    "flow": "audit",
+    "id": "published",
+    "source": "write",
+    "target": "end",
+    "label": "Published"
+  },
+  {
+    "op": "add_arrow",
+    "flow": "audit",
+    "id": "publish-failed",
+    "source": "write",
+    "target": "drop",
+    "label": "Publish failed"
+  }
+]

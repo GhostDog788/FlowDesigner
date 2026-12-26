@@ -7,6 +7,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from flow_edits import apply_edits, changes, fields, terminals
+from flow_read import issues, outline
 from project import (
     MAX_SIZE,
     Invalid,
@@ -63,6 +65,9 @@ def initialize(path):
             )
         db.execute("""CREATE TABLE IF NOT EXISTS panel_sizes(
                    name TEXT PRIMARY KEY, pixels INTEGER NOT NULL)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS proposals(
+                   project_id INTEGER PRIMARY KEY, revision INTEGER NOT NULL,
+                   operations BLOB NOT NULL)""")
         if not db.execute("SELECT active FROM workspace").fetchone():
             db.execute("INSERT INTO workspace(active) VALUES(NULL)")
             insert(db, example())
@@ -119,12 +124,17 @@ def api(db, route, body):
             raise Invalid("Invalid panel size.")
         return {"name": name, "pixels": pixels}
     if route == "/api/new":
-        insert(db, new_project(args.get("name")))
+        project = new_project(args.get("name"))
+        # The first browser visit must not migrate a new CLI project and
+        # discard a pending proposal by advancing its revision.
+        terminals(project["flows"][0])
+        insert(db, project)
         return workspace(db)
     key = args.get("id")
     if type(key) is not int or not 0 < key < 2**63:
         raise Invalid("Missing project ID.")
-    db.execute("BEGIN IMMEDIATE")
+    read_only = route in ("/api/read", "/api/text", "/api/preview", "/api/proposal")
+    db.execute("BEGIN" if read_only else "BEGIN IMMEDIATE")
     row = db.execute(
         "SELECT revision, body FROM projects WHERE id=?", (key,)
     ).fetchone()
@@ -133,19 +143,53 @@ def api(db, route, body):
     if route == "/api/open":
         db.execute("UPDATE workspace SET active=?", (key,))
         return workspace(db)
-    if row[0] != args.get("revision"):
+    if route == "/api/read":
+        return {"id": key, "revision": row[0], "project": decode(row[1])}
+    if type(args.get("revision")) is not int or row[0] != args.get("revision"):
         raise Conflict()
+    if route == "/api/text":
+        flow = args.get("flow")
+        if flow is not None and not isinstance(flow, str):
+            raise Invalid("Expected a flow ID.")
+        return {"text": outline(decode(row[1]), flow, args.get("details") is True)}
+    if route == "/api/proposal":
+        pending = db.execute(
+            "SELECT operations FROM proposals WHERE project_id=? AND revision=?",
+            (key, row[0]),
+        ).fetchone()
+        return {"operations": decode(pending[0]) if pending else None}
+    if route in ("/api/preview", "/api/patch", "/api/propose"):
+        fields(args, "id revision operations", "operations")
+        original = decode(row[1])
+        project = apply_edits(original, args["operations"])
+        delta = changes(original, project)
+        result = {
+            "id": key,
+            "revision": row[0],
+            "changes": delta,
+            "issues": issues(project),
+        }
+        if route == "/api/preview":
+            return {**result, "project": project}
+        if route == "/api/propose":
+            db.execute(
+                "INSERT OR REPLACE INTO proposals VALUES(?,?,?)",
+                (key, row[0], encode(args["operations"])),
+            )
+            return result
+        if not delta:
+            return result
+        save_project(db, key, project)
+        return {**result, "revision": row[0] + 1}
     if route == "/api/save":
         project = args.get("project")
         validate(project)
-        db.execute(
-            "UPDATE projects SET name=?, body=?, revision=revision+1 WHERE id=?",
-            (project["name"], encode(project), key),
-        )
+        save_project(db, key, project)
         return {"revision": row[0] + 1}
     if route == "/api/export":
         return export_project(decode(row[1]))
     if route == "/api/delete":
+        db.execute("DELETE FROM proposals WHERE project_id=?", (key,))
         db.execute("DELETE FROM projects WHERE id=?", (key,))
         db.execute(
             "UPDATE workspace SET active=(SELECT MAX(id) FROM projects) WHERE active=?",
@@ -155,6 +199,14 @@ def api(db, route, body):
             insert(db, new_project("Untitled project"))
         return workspace(db)
     raise Invalid("Unknown operation.")
+
+
+def save_project(db, key, project):
+    db.execute("DELETE FROM proposals WHERE project_id=?", (key,))
+    db.execute(
+        "UPDATE projects SET name=?, body=?, revision=revision+1 WHERE id=?",
+        (project["name"], encode(project), key),
+    )
 
 
 class Handler(BaseHTTPRequestHandler):

@@ -670,8 +670,9 @@ function bridges(points, segments) {
   return result
 }
 
-function arrangeLabels(routes, boxes, segments) {
-  const labels = [...$('#labels').children]
+export function arrangeLabels(routes, blocks, segments, layer, svg) {
+  const boxes = blocks.map((b) => obstacle(b, 8))
+  const labels = [...layer.children]
   const dimensions = labels.map((el) => [el.offsetWidth, el.offsetHeight])
   let index = 0
   for (const { arrow, points, x, y } of routes) {
@@ -762,13 +763,23 @@ function arrangeLabels(routes, boxes, segments) {
       // A crowded crossing may have no room even for an ellipsis. The wire
       // remains selectable and its full condition is available in Properties.
       el.hidden = true
-      const line = $(`.wire[data-edge="${arrow.id}"]`)
+      const line = svg.querySelector(`[data-edge="${arrow.id}"]`)
       const title = document.createElementNS('http://www.w3.org/2000/svg', 'title')
       title.textContent = arrow.label
       line.prepend(title)
     }
     el.setAttribute('aria-label', arrow.label)
   }
+}
+// Both canvases use the same rounded paths, crossing bridges and label clearances.
+export function drawingPaths(routes) {
+  const segments = []
+  const paths = routes.map(({ arrow, points }) => {
+    const path = rounded(bridges(points, segments))
+    points.slice(1).forEach((p, i) => segments.push([points[i], p, arrow.id]))
+    return path
+  })
+  return { paths, segments }
 }
 export function wires(flow, arrowName, previous) {
   const markers = ['var(--wire)', 'var(--track)']
@@ -781,11 +792,9 @@ export function wires(flow, arrowName, previous) {
     paths = []
   const routes = routeArrows(flow, previous)
   drawPorts(routes)
-  const obstacles = flow.blocks.map((b) => obstacle(b, 8))
-  const segments = []
-  for (const { arrow, points, x, y } of routes) {
-    const path = rounded(bridges(points, segments))
-    points.slice(1).forEach((p, i) => segments.push([points[i], p, arrow.id]))
+  const geometry = drawingPaths(routes)
+  for (const [index, { arrow, x, y }] of routes.entries()) {
+    const path = geometry.paths[index]
     paths.push(
       `<g class="wire" role="img" aria-label="${esc(arrowName(arrow))}" data-edge="${arrow.id}"><path d="${path}" class="hit"/><path d="${path}" marker-end="url(#tip0)"/></g>`,
     )
@@ -797,7 +806,7 @@ export function wires(flow, arrowName, previous) {
   $('#wires').innerHTML =
     `<defs>${markers}</defs>` + paths.join('') + '<path id="draft" marker-end="url(#tip1)"/>'
   $('#labels').innerHTML = labels.join('')
-  arrangeLabels(routes, obstacles, segments)
+  arrangeLabels(routes, flow.blocks, geometry.segments, $('#labels'), $('#wires'))
   return routes
 }
 
