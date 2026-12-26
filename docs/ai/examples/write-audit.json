@@ -1,0 +1,37 @@
+[
+  {
+    "op": "add_flow",
+    "flow": "write-audit",
+    "name": "Audit write",
+    "description": "Attach the write outcome before passing the event to the shared audit flow.",
+    "icon": "activity"
+  },
+  {
+    "op": "add_block",
+    "flow": "write-audit",
+    "id": "tag",
+    "name": "Tag outcome",
+    "description": "Mark the write as completed or uncertain using the result already observed by Track change.",
+    "icon": "flag"
+  },
+  {
+    "op": "add_block",
+    "flow": "write-audit",
+    "id": "publish",
+    "ref": "audit"
+  },
+  {
+    "op": "add_arrow",
+    "flow": "write-audit",
+    "id": "tagged",
+    "source": "tag",
+    "target": "publish",
+    "label": "Tagged"
+  },
+  {
+    "op": "update_block",
+    "flow": "change",
+    "id": "log",
+    "ref": "write-audit"
+  }
+]

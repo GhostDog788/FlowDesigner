@@ -1,5 +1,7 @@
 # Working with Flow Designer from an AI agent or script
 
+For a user request in plain language, start with the [AI editing workflow](ai/README.md) and [request guide](ai/requests.md). This page covers commands, operation fields and API endpoints.
+
 Use Python 3.11+ from the repository root. The CLI uses only the standard library. All processing stays local. Flow Designer accepts structured edits from an agent or a person. It does not send projects to an AI provider.
 
 ## Try a review in FileGuard

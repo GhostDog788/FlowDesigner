@@ -1,0 +1,26 @@
+[
+  {
+    "op": "add_block",
+    "flow": "open",
+    "id": "capture-reason",
+    "name": "Capture reason",
+    "description": "Keep the reason code for the denial so the audit record can explain the decision.",
+    "icon": "file-text",
+    "x": 350,
+    "y": 380
+  },
+  {
+    "op": "update_arrow",
+    "flow": "open",
+    "id": "e7",
+    "target": "capture-reason"
+  },
+  {
+    "op": "add_arrow",
+    "flow": "open",
+    "id": "reason-captured",
+    "source": "capture-reason",
+    "target": "audit",
+    "label": "Reason captured"
+  }
+]

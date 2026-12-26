@@ -33,6 +33,8 @@ The diagram draws on [Microsoft’s Scanner sample](https://learn.microsoft.com/
 
 ### Review AI edits and arrange a flow
 
+For agents changing a graph, start with [AGENTS.md](AGENTS.md) and the [AI editing guide](docs/ai/README.md). The [worked examples](docs/ai/examples.md) show how to change one path or every caller of a shared flow.
+
 Open the project menu → **Text outline…** to copy a flow or the whole project. Under **Review changes…**, drop a JSON file or click **Choose proposal file**, then click **Preview changes**. You can also choose **Paste JSON**.
 
 **Recent files** keeps the three most recently opened proposal files for each flow in this browser. Select a saved copy to reuse it. If the file changed on disk, choose it again to update the copy. **Clear list** forgets this flow’s copies and leaves the originals untouched.
