@@ -8,9 +8,9 @@ from threading import Thread
 
 from playwright.sync_api import expect, sync_playwright
 
-from designer import create_server
-from flow_edits import apply_edits
-from project import export_project, import_project
+from flow_designer.edits import apply_edits
+from flow_designer.project import export_project, import_project
+from flow_designer.server import create_server
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 

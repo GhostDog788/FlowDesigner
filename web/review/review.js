@@ -1,7 +1,7 @@
-import { $, esc, icon } from './diagram.js'
-import { camera } from './review-camera.js'
-import { comparisonGraphs, drawDiagram } from './review-graph.js'
-import { changeDetail, describe, kinds, titleOf, tool } from './review-format.js'
+import { $, esc, icon } from '../graph/diagram.js'
+import { camera } from './camera.js'
+import { comparisonGraphs, drawDiagram } from './graph.js'
+import { changeDetail, describe, kinds, titleOf, tool } from './format.js'
 
 const word = (n, noun) => n + ' ' + noun + (n === 1 ? '' : 's')
 const changeKey = (change) => change.kind + ':' + change.id

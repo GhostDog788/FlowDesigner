@@ -1,5 +1,5 @@
-import { esc, icon } from './diagram.js'
-import { terminals, operationKey, operations } from './model.js'
+import { esc, icon } from '../graph/diagram.js'
+import { terminals, operationKey, operations } from '../graph/model.js'
 
 export const kinds = {
   added: ['Added', 'plus'],

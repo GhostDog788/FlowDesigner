@@ -38,7 +38,7 @@ def card_width(block, definitions=None):
 
 
 def boundaries(flow, *, reset=False):
-    """Match positionTerminals in web/model.js. Keep manually positioned endpoints by default."""
+    """Match positionTerminals in web/graph/model.js. Keep manually positioned endpoints by default."""
     blocks = {b["id"]: b for b in flow["blocks"]}
     entry = blocks[flow["entry"]]
     end = next(b for b in blocks.values() if b.get("kind") == "end")

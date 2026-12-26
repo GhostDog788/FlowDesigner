@@ -3,8 +3,8 @@
 from collections import defaultdict
 from copy import deepcopy
 
-from flow_layout import arrange, boundaries
-from project import Invalid, identifier, index, require, validate
+from .layout import arrange, boundaries
+from .project import Invalid, identifier, index, require, validate
 
 DETAILS = "name description icon"
 ARROW = "source target label description"

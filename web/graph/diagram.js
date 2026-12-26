@@ -24,7 +24,7 @@ export const $ = (s) => document.querySelector(s)
 export const esc = (s) =>
   String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
 export const icon = (name, size = 17) =>
-  `<svg class="ico" width="${size}" height="${size}" aria-hidden="true"><use href="/icons.svg?v=3#${name}"/></svg>`
+  `<svg class="ico" width="${size}" height="${size}" aria-hidden="true"><use href="/assets/icons.svg?v=3#${name}"/></svg>`
 export function glyph(item, size = 19) {
   const key = operationKey(item.icon)
   const name = operations[key]?.[0]

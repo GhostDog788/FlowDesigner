@@ -1,6 +1,6 @@
-import { setupPanels } from './panels.js'
-import { setupEditing } from './editing.js'
-import { openReview } from './review.js'
+import { setupPanels } from './editor/panels.js'
+import { setupEditing } from './editor/editing.js'
+import { openReview } from './review/review.js'
 import {
   operationGroups,
   COLUMN_GAP,
@@ -21,7 +21,7 @@ import {
   extract,
   independent,
   analyze,
-} from './model.js'
+} from './graph/model.js'
 import {
   $,
   esc,
@@ -39,7 +39,7 @@ import {
   minimap,
   paintGrid,
   bounds,
-} from './diagram.js'
+} from './graph/diagram.js'
 
 const canvas = $('#canvas'),
   dialog = $('dialog'),

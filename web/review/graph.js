@@ -12,9 +12,9 @@ import {
   blockCard,
   layoutCards,
   H,
-} from './diagram.js'
-import { operationKey } from './model.js'
-import { kinds, titleOf } from './review-format.js'
+} from '../graph/diagram.js'
+import { operationKey } from '../graph/model.js'
+import { kinds, titleOf } from './format.js'
 
 const compactWidth = (b, defs) => width({ ...b, expanded: false }, titleOf(b, defs))
 

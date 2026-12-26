@@ -1,4 +1,4 @@
-import { $, bounds, clamp, paintGrid } from './diagram.js'
+import { $, bounds, clamp, paintGrid } from '../graph/diagram.js'
 
 // A single center and scale keep split comparisons aligned. Nothing here
 // writes to either project's saved view.

@@ -11,8 +11,7 @@ from pathlib import Path
 from shutil import copyfile
 from threading import Thread
 
-from designer import create_server
-from project import (
+from flow_designer.project import (
     ICONS,
     LEGACY_ICONS,
     Invalid,
@@ -24,6 +23,7 @@ from project import (
     new_project,
     validate,
 )
+from flow_designer.server import create_server
 
 
 class ArchiveTests(unittest.TestCase):
@@ -46,7 +46,9 @@ class ArchiveTests(unittest.TestCase):
 
     def test_operation_icons(self):
         self.assertTrue(10 <= len(ICONS) <= 40)
-        sprite = ET.parse(Path(__file__).resolve().parents[1] / "web" / "icons.svg")
+        sprite = ET.parse(
+            Path(__file__).resolve().parents[1] / "web" / "assets" / "icons.svg"
+        )
         drawings = set()
         for key in ICONS:
             (symbol,) = sprite.findall(f".//{{*}}symbol[@id='{key}']")
@@ -214,6 +216,28 @@ class ServerTests(unittest.TestCase):
         req = urllib.request.Request(self.url + "api/" + route, data, headers)
         with urllib.request.urlopen(req, timeout=5) as resp:
             return resp.read() if route in ("export", "recovery") else json.load(resp)
+
+    def test_browser_files(self):
+        for path, mime in [
+            ("", "text/html"),
+            ("index.html", "text/html"),
+            ("editor/editing.js", "text/javascript"),
+            ("graph/diagram.js", "text/javascript"),
+            ("review/graph.css", "text/css"),
+            ("assets/icons.svg?v=3", "image/svg+xml"),
+            ("assets/roboto.woff2", "font/woff2"),
+        ]:
+            with (
+                self.subTest(path=path),
+                urllib.request.urlopen(self.url + path, timeout=5) as response,
+            ):
+                self.assertEqual(response.headers.get_content_type(), mime)
+                self.assertTrue(response.read())
+        for path in ("data/designer.sqlite3", "docs/guide.md", "assets/Inter-LICENSE"):
+            with self.assertRaises(urllib.error.HTTPError, msg=path) as err:
+                urllib.request.urlopen(self.url + path, timeout=5)
+            self.assertEqual(err.exception.code, 404)
+            err.exception.close()
 
     def test_upgrade_and_save_theme(self):
         original = self.api()

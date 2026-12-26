@@ -6,8 +6,8 @@ from threading import Thread
 
 from playwright.sync_api import expect, sync_playwright
 
-from designer import create_server
-from project import ICONS, example, export_project, import_project
+from flow_designer.project import ICONS, example, export_project, import_project
+from flow_designer.server import create_server
 
 
 def run(temp, pw):
@@ -56,10 +56,10 @@ def run(temp, pw):
     try:
         click("projects")
         expect(q("[data-action=import] use")).to_have_attribute(
-            "href", "/icons.svg?v=3#download"
+            "href", "/assets/icons.svg?v=3#download"
         )
         expect(q("[data-action=export] use")).to_have_attribute(
-            "href", "/icons.svg?v=3#upload"
+            "href", "/assets/icons.svg?v=3#upload"
         )
         page.keyboard.press("Escape")
         steps = q(".node:not(.boundary)")

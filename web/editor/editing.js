@@ -1,6 +1,6 @@
 // One draft bridges Details and the graph. Only the commit callback may update a
 // project, which keeps an unrelated background save out of unfinished typing.
-import { $, clamp, locationStyle } from './diagram.js'
+import { $, clamp, locationStyle } from '../graph/diagram.js'
 
 export function setupEditing({ target, save, notify, updateHistory }) {
   const canvas = $('#canvas')

@@ -14,11 +14,9 @@ from threading import Thread
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from designer import create_server
-from flow_edits import apply_edits, changes
-from flow_layout import card_width
-from flow_read import issues, outline
-from project import (
+from flow_designer.edits import apply_edits, changes
+from flow_designer.layout import card_width
+from flow_designer.project import (
     Invalid,
     decode,
     encode,
@@ -27,6 +25,8 @@ from project import (
     import_project,
     new_project,
 )
+from flow_designer.read import issues, outline
+from flow_designer.server import create_server
 
 ROOT = Path(__file__).resolve().parents[1]
 LAYOUT = [{"op": "layout"}]

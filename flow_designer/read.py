@@ -3,7 +3,7 @@
 import json
 from collections import defaultdict
 
-from project import index, require
+from .project import index, require
 
 
 def outline(project, flow=None, details=False):

@@ -6,7 +6,7 @@
 
 In CSV Processor, the upper **Read CSV** reference already points to **Show preview** through **File is valid**. Adding an arrow labeled **hhhh** from that same reference to **Save records** makes it look as if **hhhh** starts underneath the **File is valid** label.
 
-[Original screenshot](docs/issues/001-arrow-origin-before.png)
+[Original screenshot](001-arrow-origin-before.png)
 
 **Expected behavior**
 
@@ -22,11 +22,11 @@ Each arrow should be independently traceable from the edge of its source block t
 
 Arrows on the same side of a block now have separate connection points. In this example, `hhhh` leaves the lower part of the upper Read CSV block and reaches its own arrowhead at Save records. The change affects drawing only. Existing projects use the new routing when the editor reloads.
 
-[Verified result](docs/issues/001-arrow-origin-after.png)
+[Verified result](001-arrow-origin-after.png)
 
 **Regression check**
 
-The [browser test](tests/browser.py) recreates the layout, saves it and reloads it. It verifies that the two arrows start at distinct points on the block’s edge and that `hhhh` clears the File is valid label.
+The [browser test](../../tests/browser.py) recreates the layout, saves it and reloads it. It verifies that the two arrows start at distinct points on the block’s edge and that `hhhh` clears the File is valid label.
 
 ## FD-002 — Comparing block descriptions requires opening one editor at a time
 
@@ -46,11 +46,11 @@ Click the chevron on the left of a block to show or hide its description. FD-010
 
 Selecting a block or arrow opens Properties on the right, or below the canvas on smaller screens. The panel shows the full text, the flow and the connections. An arrow can have a detailed description in addition to its short label. Closing Properties leaves expanded descriptions open.
 
-[Three open descriptions and the selected block’s properties](docs/issues/002-properties.png)
+[Three open descriptions and the selected block’s properties](002-properties.png)
 
 **Regression check**
 
-The [browser test](tests/browser.py) verifies independent expansion, saved state after reload, block and arrow properties, long text, temporary spacing and a vertical connection. The [archive test](tests/test_designer.py) checks the optional fields and rejects invalid types.
+The [browser test](../../tests/browser.py) verifies independent expansion, saved state after reload, block and arrow properties, long text, temporary spacing and a vertical connection. The [archive test](../../tests/test_designer.py) checks the optional fields and rejects invalid types.
 
 ## FD-003 — Fixed panel widths leave too little room for long text
 
@@ -68,11 +68,11 @@ Both panels now have draggable dividers. Double-click a divider to reset its siz
 
 SQLite stores the sizes across projects. The editor temporarily limits them on smaller screens to leave room for the canvas. Resizing a panel leaves project revisions and exported files unchanged.
 
-[Explorer and Properties resized](docs/issues/003-resizable-panels.png)
+[Explorer and Properties resized](003-resizable-panels.png)
 
 **Regression check**
 
-The [browser test](tests/browser.py) checks both drag directions, keyboard controls, a page reload, a narrower window, resizing the lower panel and resetting the defaults. The [server tests](tests/test_designer.py) cover persistence across projects and transfer to a new workspace using only the SQLite file.
+The [browser test](../../tests/browser.py) checks both drag directions, keyboard controls, a page reload, a narrower window, resizing the lower panel and resetting the defaults. The [server tests](../../tests/test_designer.py) cover persistence across projects and transfer to a new workspace using only the SQLite file.
 
 ## FD-004 — Dark mode
 
@@ -80,11 +80,11 @@ The [browser test](tests/browser.py) checks both drag directions, keyboard contr
 
 The editor previously offered only a light theme. Use the moon or sun in the header to switch the canvas, panels, menus and dialogs together. The theme is saved in the SQLite workspace across projects and restarts. Exported flows keep their original content and take on the receiving workspace’s theme.
 
-[Dark mode with expanded text and Properties](docs/issues/004-dark-mode.png)
+[Dark mode with expanded text and Properties](004-dark-mode.png)
 
 **Regression check**
 
-The [browser test](tests/browser.py) switches themes, reloads the page, opens a dialog and restores light mode using the keyboard. The [server tests](tests/test_designer.py) check that an older database upgrades without changing the active project and the saved preference survives moving the SQLite file.
+The [browser test](../../tests/browser.py) switches themes, reloads the page, opens a dialog and restores light mode using the keyboard. The [server tests](../../tests/test_designer.py) check that an older database upgrades without changing the active project and the saved preference survives moving the SQLite file.
 
 ## FD-005 — Dismissing Properties moves the diagram
 
@@ -102,7 +102,7 @@ The camera uses the full canvas area regardless of whether Properties is visible
 
 **Regression check**
 
-The [browser test](tests/browser.py) measures a block and an arrow label on every animation frame while closing Properties. It covers clicking the background, pressing Escape on a narrow screen, and using the close button after panning and zooming. It also checks that dismissal leaves the saved project unchanged.
+The [browser test](../../tests/browser.py) measures a block and an arrow label on every animation frame while closing Properties. It covers clicking the background, pressing Escape on a narrow screen, and using the close button after panning and zooming. It also checks that dismissal leaves the saved project unchanged.
 
 ## FD-006 — The save indicator flickers while navigating
 
@@ -116,7 +116,7 @@ Keep the header steady during normal navigation and editing. Save changes automa
 
 **Fix and verification**
 
-Removed the cloud icon and routine save messages. The header shows **Save failed · Retry** only if the workspace cannot save. The [browser test](tests/browser.py) checks the header during zoom and after autosave, simulates a failed write and retries it successfully.
+Removed the cloud icon and routine save messages. The header shows **Save failed · Retry** only if the workspace cannot save. The [browser test](../../tests/browser.py) checks the header during zoom and after autosave, simulates a failed write and retries it successfully.
 
 ## FD-007 — Animate Properties in both directions
 
@@ -126,7 +126,7 @@ Properties previously slid out but appeared abruptly when opened. It now slides 
 
 **Regression check**
 
-The [browser test](tests/browser.py) checks intermediate panel positions during both movements, verifies that an already visible block and arrow label stay stationary, and checks the reduced-motion setting.
+The [browser test](../../tests/browser.py) checks intermediate panel positions during both movements, verifies that an already visible block and arrow label stay stationary, and checks the reduced-motion setting.
 
 ## FD-008 — Properties slides in but disappears instantly on close
 
@@ -140,7 +140,7 @@ The panel stops accepting input immediately and stays on screen while sliding ou
 
 **Regression check**
 
-The [browser test](tests/browser.py) measures opening and closing separately. The closing check requires multiple visible positions after dismissal begins. The issue was reproduced and the fix verified in LibreWolf and Firefox. In LibreWolf, clicking the close button, clicking empty canvas and pressing Escape all moved the panel fully offscreen while the diagram stayed stationary.
+The [browser test](../../tests/browser.py) measures opening and closing separately. The closing check requires multiple visible positions after dismissal begins. The issue was reproduced and the fix verified in LibreWolf and Firefox. In LibreWolf, clicking the close button, clicking empty canvas and pressing Escape all moved the panel fully offscreen while the diagram stayed stationary.
 
 ## FD-009 — Show Entry and End as separate blocks
 
@@ -156,7 +156,7 @@ Older projects keep their first step and existing connections. When the entire o
 
 **Regression check**
 
-The [browser test](tests/browser.py) covers older projects and archives, changing the first step, multiple exits, repositioning End, nested flows, extraction, undo, reload and export. The [archive tests](tests/test_designer.py) verify the JSON round trip and reject invalid connections into Entry or out of End.
+The [browser test](../../tests/browser.py) covers older projects and archives, changing the first step, multiple exits, repositioning End, nested flows, extraction, undo, reload and export. The [archive tests](../../tests/test_designer.py) verify the JSON round trip and reject invalid connections into Entry or out of End.
 
 ## FD-010 — Give block descriptions more room and use icons for operations
 
@@ -164,7 +164,7 @@ The [browser test](tests/browser.py) covers older projects and archives, changin
 
 The “Atomic block” row occupied nearly as much space as the description of **Show preview**. A block’s frame should identify its type and its icon should explain what the step does.
 
-[Original screenshot](docs/issues/010-block-before.png) · [Updated Show preview block](docs/issues/010-block-after.png)
+[Original screenshot](010-block-before.png) · [Updated Show preview block](010-block-after.png)
 
 **Changes**
 
@@ -174,7 +174,7 @@ The “Atomic block” row occupied nearly as much space as the description of *
 
 **Regression check**
 
-The [browser test](tests/browser.py) checks both themes, the compact layout, changing the operation and saving it across a reload. It also verifies that the frame and arrows stay intact, several descriptions can remain open, and references still open from the title row.
+The [browser test](../../tests/browser.py) checks both themes, the compact layout, changing the operation and saving it across a reload. It also verifies that the frame and arrows stay intact, several descriptions can remain open, and references still open from the title row.
 
 ## FD-011 — Show the operation name on hover
 
@@ -184,7 +184,7 @@ Hovering over an operation icon used to show a sentence describing the action. T
 
 **Regression check**
 
-The [browser test](tests/browser.py) hovers over icons in light and dark mode and checks their tooltip names. It also verifies that hovering over the Disk file choice in the picker gives the same name.
+The [browser test](../../tests/browser.py) hovers over icons in light and dark mode and checks their tooltip names. It also verifies that hovering over the Disk file choice in the picker gives the same name.
 
 ## FD-012 — Give operation icons distinct meanings
 
@@ -192,9 +192,9 @@ The [browser test](tests/browser.py) hovers over icons in light and dark mode an
 
 The two file icons looked alike, and several common operations had no clear choice. The requested range was 10 to 40 distinct icons.
 
-The [updated picker](docs/issues/012-operation-icons.png) groups 24 operations by purpose. Hovering or navigating with the keyboard explains the difference between options. For example, **Validation** checks data against rules and **Decision** selects a path. Older **Data file** and **Batch** choices display as **Disk file** and **Repeat**. See the [operation guide](README.md#choosing-an-operation).
+The [updated picker](012-operation-icons.png) groups 24 operations by purpose. Hovering or navigating with the keyboard explains the difference between options. For example, **Validation** checks data against rules and **Decision** selects a path. Older **Data file** and **Batch** choices display as **Disk file** and **Repeat**. See the [operation guide](../guide.md#choosing-an-operation).
 
-The [archive tests](tests/test_designer.py) check the icon count, unique SVG drawings, and round trips for all current and legacy IDs. The [browser test](tests/browser.py) checks that the picker matches the server, each icon renders, names and explanations are distinct, and older archives open correctly.
+The [archive tests](../../tests/test_designer.py) check the icon count, unique SVG drawings, and round trips for all current and legacy IDs. The [browser test](../../tests/browser.py) checks that the picker matches the server, each icon renders, names and explanations are distinct, and older archives open correctly.
 
 ## FD-013 — Remove the duplicate first-block command
 
@@ -202,4 +202,4 @@ The [archive tests](tests/test_designer.py) check the icon count, unique SVG dra
 
 Removed **Set as first block** from atomic blocks and flow references. To change the starting step, click **Entry**, click **Choose first block**, and select the destination. Dragging an arrow from Entry still works.
 
-The [browser test](tests/browser.py) checks both regular toolbars, changes the first step through Entry, verifies the saved arrow and undoes the change.
+The [browser test](../../tests/browser.py) checks both regular toolbars, changes the first step through Entry, verifies the saved arrow and undoes the change.

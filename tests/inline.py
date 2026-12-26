@@ -7,8 +7,8 @@ from threading import Thread
 
 from playwright.sync_api import expect, sync_playwright
 
-from designer import create_server
-from project import import_project
+from flow_designer.project import import_project
+from flow_designer.server import create_server
 
 
 def run(browser, url):

@@ -72,7 +72,7 @@ export const terminals = {
 
 export const firstArrow = (flow) => flow.arrows.find((a) => a.source === flow.entry)
 
-// Nominal edge-to-edge and row-center spacing, in sync with flow_layout.py.
+// Nominal edge-to-edge and row-center spacing, in sync with flow_designer/layout.py.
 export const COLUMN_GAP = 100
 export const ROW_PITCH = 184
 
@@ -114,7 +114,7 @@ export function positionTerminals(flow, blocks = flow.blocks) {
   const exits = flow.arrows.filter((a) => a.target === end.id)
   const sources = new Set(exits.map((a) => a.source))
   // Keep the distance independent of a step's title. Even a 240 px open
-  // block leaves 47 px of wire to Entry. See boundaries() in flow_layout.py.
+  // block leaves 47 px of wire to Entry. See boundaries() in flow_designer/layout.py.
   const gap = (labeled) => (labeled ? 360 : 205)
   let left = Infinity,
     right = -Infinity,

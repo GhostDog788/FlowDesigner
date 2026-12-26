@@ -1,6 +1,6 @@
 // Run with Node 22+ from the repository root: node tests/routing.mjs
 import assert from 'node:assert/strict'
-import { routeArrows, sceneBlocks, width, height, bounds, W, H } from '../web/diagram.js'
+import { routeArrows, sceneBlocks, width, height, bounds, W, H } from '../web/graph/diagram.js'
 
 const card = (id, x, y, extra = 0, kind) => ({ id, x, y, extra, kind })
 const pair = [

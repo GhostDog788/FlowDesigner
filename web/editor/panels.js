@@ -1,4 +1,4 @@
-import { $, clamp } from './diagram.js'
+import { $, clamp } from '../graph/diagram.js'
 
 // Preferences belong to the workspace. Keep the preferred sizes when a small
 // viewport temporarily constrains them, and use a separate bottom-sheet height.

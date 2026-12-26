@@ -91,7 +91,7 @@ A batch is a nonempty JSON array. Each object has `op`. Include `flow` for the d
 
 Operations run in order. Layout runs on the final graph. New definitions receive Entry and End automatically. The first step becomes the default start. A step with no outgoing arrow gets an automatic exit. Existing step positions stay fixed unless explicitly moved or rearranged. The layout uses columns, reserves room for branches and handles loops. Dense diagrams can still need manual adjustment. The preview map shows collapsed cards. Use the list to inspect exact labels and field values.
 
-The validator rejects dangling references, invalid endpoints, bad IDs, unsupported fields and malformed data. Design warnings cover unreachable steps, missing descriptions, unused or empty definitions, recursive references and steps without a path to End. These checks cannot determine whether your business rules are correct. Supported icon IDs are listed in [project.py](../project.py).
+The validator rejects dangling references, invalid endpoints, bad IDs, unsupported fields and malformed data. Design warnings cover unreachable steps, missing descriptions, unused or empty definitions, recursive references and steps without a path to End. These checks cannot determine whether your business rules are correct. Supported icon IDs are listed in [project.py](../flow_designer/project.py).
 
 ## Local HTTP API
 
