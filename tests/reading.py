@@ -145,6 +145,33 @@ def check_group_drag(page, saved):
     print("Group drag, spacing, click-to-place, cancel, undo and redo passed")
 
 
+def check_operation_picker(page):
+    dialog = page.locator("dialog")
+    width = dialog.bounding_box()["width"]
+    toggle = dialog.locator("#change-op")
+    toggle.click()
+    assert dialog.bounding_box()["width"] == width
+    # Both the selection and its explanation must stay clear of the
+    # fixed actions, including after keyboard navigation on a phone.
+    for key in ("ArrowLeft", "ArrowRight"):
+        page.keyboard.press(key)
+        choice = dialog.locator("input:checked")
+        expect(choice).to_be_focused()
+        expect(dialog.locator(".operation-hint")).to_contain_text(
+            choice.get_attribute("aria-description")
+        )
+        assert dialog.evaluate("""el => {
+            const rect = s => el.querySelector(s).getBoundingClientRect()
+            const option = rect('input:checked')
+            const hint = rect('.operation-hint')
+            return rect('#change-op').bottom <= option.top && option.bottom <= hint.top
+                && hint.bottom <= rect('footer').top + 1
+        }""")
+    page.keyboard.press("Escape")
+    expect(toggle).to_be_focused()
+    expect(dialog.locator("#picker")).to_be_hidden()
+
+
 def run(browser, url):
     page = browser.new_page(
         viewport={"width": 1280, "height": 720}, reduced_motion="reduce"
@@ -206,7 +233,30 @@ def run(browser, url):
     expect(q("dialog")).to_be_visible()
     expect(q("#picker")).to_be_hidden()
     press("Escape")
-    act("back")
+    menu = q("#menu")
+    card("check").click(button="right")
+    expect(menu.locator("button")).to_have_text(["Go back", "Create block"])
+    menu.get_by_role("button", name="Go back").click()
+    expect(menu).to_be_hidden()
+    expect(card("importCsv")).to_have_class("node shared selected")
+
+    # At the root there is no previous flow. Keep both actions visible,
+    # skip the disabled one and keep the menu within the window.
+    canvas = q("#canvas")
+    area = canvas.bounding_box()
+    page.mouse.click(
+        area["x"] + area["width"] - 8,
+        area["y"] + area["height"] - 8,
+        button="right",
+    )
+    expect(menu.get_by_role("button", name="Go back")).to_be_disabled()
+    expect(menu.get_by_role("button", name="Create block")).to_be_focused()
+    box = menu.bounding_box()
+    assert box["x"] + box["width"] <= page.viewport_size["width"]
+    assert box["y"] + box["height"] <= page.viewport_size["height"]
+    press("Escape")
+    expect(menu).to_be_hidden()
+    expect(canvas).to_be_focused()
     expect(card("importCsv")).to_have_class("node shared selected")
     press("c")
     press("Enter")
@@ -215,6 +265,67 @@ def run(browser, url):
     press("Escape")
     act("fit")
     before = saved()
+
+    # Placement uses the original canvas point, even after moving to the menu.
+    area = canvas.bounding_box()
+    x, y = round(area["x"] + area["width"] / 2), round(area["y"] + 100)
+    page.mouse.dblclick(x, y)
+    expect(q("#dialog-title")).to_have_text("Add block")
+    expect(q("dialog [name=name]")).to_be_focused()
+    check_operation_picker(page)
+    press("Escape")
+    assert saved() == before
+    page.mouse.click(x, y, button="right")
+    menu.get_by_role("button", name="Create block").click()
+    q("dialog [name=name]").fill("From canvas")
+    press("Enter")
+    created = q(".node.selected")
+    expect(created).to_contain_text("From canvas")
+    box = created.bounding_box()
+    assert abs(box["x"] + box["width"] / 2 - x) < 1
+    assert abs(box["y"] + box["height"] / 2 - y) < 1
+    press("Control+z")
+    assert saved() == before
+    print("Canvas menu navigation, dismissal and block placement passed")
+
+    draft = q("#draft[d]")
+
+    def drag_arrow(source, target, escape=False):
+        source.hover()
+        page.mouse.down()
+        page.mouse.move(*target, steps=4)
+        expect(draft).to_have_count(1)
+        if escape:
+            press("Escape")
+            expect(draft).to_have_count(0)
+        page.mouse.up()
+
+    def cancelled():
+        expect(draft).to_have_count(0)
+        expect(q(".node.source")).to_have_count(0)
+        expect(q("#canvas")).to_have_attribute("data-mode", "select")
+        expect(q("dialog")).to_be_hidden()
+        assert saved() == before
+
+    port = card("preview").locator(".port.right")
+    start, end = card("preview").bounding_box(), card("save").bounding_box()
+    destination = end["x"] + end["width"] / 2, end["y"] + end["height"] / 2
+    # Drop in empty space above the upper row, then cancel over a valid
+    # destination. Releasing after Escape must not open the arrow dialog.
+    drag_arrow(port, (start["x"], start["y"] - 60))
+    cancelled()
+    port.drag_to(q(".boundary.entry"))
+    expect(q("#toast")).to_contain_text("Connect Entry")
+    cancelled()
+    act("connect")
+    drag_arrow(card("preview"), destination, escape=True)
+    cancelled()
+    # A successful drop hands the preview to the dialog until it closes.
+    drag_arrow(port, destination)
+    expect(q("#dialog-title")).to_have_text("Add arrow")
+    expect(draft).to_have_count(1)
+    press("Escape")
+    cancelled()
     for cancel in ("Cancel", "Escape", "Close"):
         act("connect")
         card("preview").click()
@@ -390,6 +501,7 @@ def run(browser, url):
     )
     act("editPath")
     expect(q("#dialog-title")).to_have_text("Edit block")
+    check_operation_picker(page)
     press("Escape")
     q(".path-link.outgoing").filter(has_text="Import").click()
     expect(q("#inspector")).to_be_hidden()

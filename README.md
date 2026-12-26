@@ -68,9 +68,10 @@ Run `python3 flow.py read` to inspect the active project or `python3 flow.py rea
 
 - Edit a name, description or arrow condition in **Details**. You can also double-click a block name, an expanded description or an arrow label on the graph. Double-click a bare line to add a condition. Removing the text keeps the connection.
 - Press Enter or leave the field to save. Shift + Enter adds a line to a description. Escape cancels. Each saved edit takes one Undo. Renaming a shared flow updates all its uses. Expanding a block affects only that placement.
-- Choose **Add block** or double-click empty space. Use **Change** beside the operation to browse the 24 choices. Hover over a choice or use the arrow keys for an explanation.
+- Right-click the canvas to **Go back** to the previous flow or **Create block** at the pointer. Right-clicking an existing block places the new one in nearby open space.
+- You can also choose **Add block** or double-click empty space. Use **Change** beside the operation to browse the 24 choices. Hover over a choice or use the arrow keys for an explanation.
 - Entry connects to the first step automatically. Select Entry and **Choose first block** to change it. Move Entry or End to fix its position.
-- Drag a connection point onto a block, or choose **Connect** and click two blocks. In **Add arrow**, the condition and description are optional. Cancel or Escape discards the draft. Connecting Entry changes the first step immediately.
+- Drag a connection point onto a block, or choose **Connect** and click two blocks. Release over empty space or press Escape to discard a drag. In **Add arrow**, the condition and description are optional. Cancel or Escape discards the draft. Connecting Entry changes the first step immediately.
 - A dashed arrow connects a step with no outgoing arrows to End automatically. Before adding a different branch, choose **Keep this exit** in Details if both paths should remain. Giving the exit a condition or description also keeps it.
 - **Use flow** inserts a reference. The plus beside **Reusable flows** in Explorer creates a standalone definition. Select a regular block and choose **More actions → Convert to flow** to reuse it.
 - Editing a shared definition changes all its uses. To change Import alone, select its Read CSV placement and choose **More actions → Make this use independent…**. This copies the nested definitions too.

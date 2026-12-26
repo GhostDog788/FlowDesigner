@@ -432,18 +432,7 @@ export function openReview({ mode, modal, project, flow, prepare, request, apply
       <input type="file" accept=".json,application/json" hidden>
       <div id="proposal-options">
         <button type="button" id="choose-edits" aria-label="Choose proposal file" aria-describedby="drop-hint">
-          <svg class="proposal-art" viewBox="0 0 80 60" aria-hidden="true">
-            <g stroke="currentColor" stroke-width="1.5" stroke-linejoin="round">
-              <rect x="15" y="12" width="34" height="42" rx="5" transform="rotate(-14 32 33)" fill="var(--tint)" opacity=".52"/>
-              <rect x="31" y="12" width="34" height="42" rx="5" transform="rotate(14 48 33)" fill="var(--tint)" opacity=".52"/>
-              <path d="M27 4h19l12 12v31a5 5 0 0 1-5 5H27a5 5 0 0 1-5-5V9a5 5 0 0 1 5-5Z" fill="var(--raised)"/>
-              <path d="M46 4v8a4 4 0 0 0 4 4h8Z" fill="var(--tint)"/>
-              <g stroke-width="2" fill="none" stroke-linecap="round">
-                <path d="M36 23c-6 0 0 8-6 8 6 0 0 8 6 8m8-16c6 0 0 8 6 8-6 0 0 8-6 8"/>
-              </g>
-            </g>
-          </svg>
-          <span>Choose proposal file</span>
+          <span>${icon('folder-open', 16)} Choose proposal file</span>
           <small id="drop-hint">or drop a JSON file here</small>
         </button>
         <button type="button" id="paste-edits">${icon('code-xml')} Paste JSON</button>
@@ -531,7 +520,7 @@ export function openReview({ mode, modal, project, flow, prepare, request, apply
           fail(error)
         }
       }
-      dialog.scrollTop = 0
+      panel.parentElement.scrollTop = 0
       if (editing) input.focus()
       else if (choosing) choose.focus()
       else if (submit.disabled) toggle.focus()
@@ -692,7 +681,7 @@ export function openReview({ mode, modal, project, flow, prepare, request, apply
         dispose()
         editor(JSON.stringify(operations, null, 2), source)
       }
-    dialog.scrollTop = 0
+    panel.parentElement.scrollTop = 0
     panel.querySelector('.primary').onclick = run(async () => {
       dialog.inert = true
       const hold = (event) => event.preventDefault()

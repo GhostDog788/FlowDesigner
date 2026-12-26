@@ -28,6 +28,7 @@ import {
   icon,
   glyph,
   clamp,
+  W,
   width,
   height,
   locationStyle,
@@ -598,7 +599,7 @@ function displayPath() {
   }
   const focus = panel.contains(document.activeElement)
   panel.innerHTML = `<div>${incoming.map((a) => pathButton(a, false)).join('')}
- <div class="path-item ${b.ref ? 'shared' : ''}"><button data-action="locate" data-arg="${flow.id}:${b.id}" title="Show details">${glyph(item)}${esc(item.name)}</button>
+ <div class="path-item ${b.ref ? 'shared' : b.kind || ''}"><button data-action="locate" data-arg="${flow.id}:${b.id}" title="Show details">${glyph(item, 15)}${esc(item.name)}</button>
  ${b.ref ? button('openRef', 'arrow-up-right', 'Open', 'Open ' + item.name, b.id) : b.kind ? '' : button('editPath', 'pencil', 'Edit', 'Edit ' + item.name, b.id)}</div>
  ${item.description ? '<p>' + esc(item.description) + '</p>' : ''}
  ${outgoing.map((a) => pathButton(a, true)).join('')}
@@ -822,9 +823,7 @@ function detailFields(item, arrow, ref) {
     <label class="detail-field">${arrow ? 'Condition' : 'Name'}
       <input dir="auto" type="text" autocomplete="off" ${arrow ? 'name="label" placeholder="Add condition…"' : 'name="name" required maxlength="200"'} value="${esc(arrow ? item.label : item.name)}">
     </label>
-    <label class="detail-field">Description
-      <textarea class="full-description" dir="auto" name="description" rows="3" placeholder="Add description…">${esc(item.description || '')}</textarea>
-    </label>
+    ${descriptionField(item.description)}
     ${scope ? '<div class="detail-scope">' + icon('layers', 14) + '<span>' + esc(scope) + '</span></div>' : ''}
   </div>`
 }
@@ -1145,25 +1144,30 @@ let menuAnchor
 function dismissMenu(restore = false) {
   if (menu.hidden) return
   menu.hidden = true
-  menuAnchor?.setAttribute('aria-expanded', 'false')
-  if (restore) menuAnchor?.focus()
+  if (menuAnchor !== canvas) menuAnchor.setAttribute('aria-expanded', 'false')
+  if (restore) menuAnchor.focus({ preventScroll: true })
 }
 function popup(anchor, html) {
-  menuAnchor = anchor
   anchor.setAttribute('aria-expanded', 'true')
-  const r = anchor.getBoundingClientRect()
   menu.innerHTML = html
+  showMenu(anchor, anchor.getBoundingClientRect())
+}
+function showMenu(anchor, r) {
+  menuAnchor = anchor
+  menu.classList.toggle('canvas-menu', anchor === canvas)
   menu.hidden = false
-  menu.style.left = clamp(r.left, 8, innerWidth - menu.offsetWidth - 8) + 'px'
+  const right = innerWidth - menu.offsetWidth - 8
+  const left = anchor === canvas && r.left > right ? r.left - menu.offsetWidth : r.left
+  menu.style.left = clamp(left, 8, right) + 'px'
   menu.style.top =
     (r.bottom + menu.offsetHeight + 10 > innerHeight
       ? Math.max(8, r.top - menu.offsetHeight - 6)
       : r.bottom + 6) + 'px'
-  menu.querySelector('button')?.focus()
+  menu.querySelector('button:enabled')?.focus({ preventScroll: true })
 }
 function modal(title, body, submit, apply, destructive = false) {
   dialog.innerHTML = `<form><div class="heading"><h2 id="dialog-title">${esc(title)}</h2>${button('close', 'x', '', 'Close')}</div>
-    ${body}${
+    <div class="dialog-body">${body}</div>${
       submit
         ? `<footer><button type="button" data-action="close">Cancel</button>
     <button type="submit" class="${destructive ? 'danger' : 'primary'}">${esc(submit)}</button></footer>`
@@ -1183,71 +1187,73 @@ function modal(title, body, submit, apply, destructive = false) {
     apply(data)
   }
   dialog.showModal()
-  dialog.scrollTop = 0
   dialog.querySelector('input[type=text]')?.select()
 }
-function nameField(name = '', label = 'Name') {
-  return `<label>${label}<input type="text" required name="name" maxlength="200" pattern=".*\\S.*" autocomplete="off" value="${esc(name)}"></label>`
+function nameField(name = '', label = 'Name', placeholder = '') {
+  return `<label class="detail-field">${label}<input type="text" dir="auto" required name="name" maxlength="200" pattern=".*\\S.*" autocomplete="off" placeholder="${esc(placeholder)}" value="${esc(name)}"></label>`
+}
+function descriptionField(value = '') {
+  return `<label class="detail-field">Description
+    <textarea class="full-description" dir="auto" name="description" rows="3" placeholder="Add description…">${esc(value ?? '')}</textarea>
+  </label>`
 }
 function operationPicker(initial) {
   const option = ([key, [label, hint]]) =>
-    `<label title="${label}"><input type="radio" name="icon" value="${key}" aria-label="${label}" aria-description="${hint}" ${key === initial ? 'checked' : ''}>${glyph({ icon: key })}${label}</label>`
+    `<label title="${label}"><input type="radio" name="icon" value="${key}" aria-label="${label}" aria-description="${hint}" ${key === initial ? 'checked' : ''}>${icon(key, 15)}${label}</label>`
   const groups = Object.entries(operationGroups).map(
     ([group, choices]) =>
       `<div class="operation-group" role="group" aria-label="${group}"><span>${group}</span>${Object.entries(choices).map(option).join('')}</div>`,
   )
-  return `<fieldset><legend>Operation</legend>${groups.join('')}<div class="operation-hint"></div></fieldset>`
+  return `<button type="button" id="change-op" aria-expanded="false" aria-controls="picker"></button>
+    <fieldset id="picker" hidden><legend class="sr">Operation</legend>
+      <div class="operation-groups">${groups.join('')}</div>
+      <div class="operation-hint"></div>
+    </fieldset>`
 }
 
 function details(title, initial, submit, apply, note = '') {
   modal(
     title,
     (note || (initial !== flow ? scope(flow) : '')) +
-      nameField(initial.name, title === 'Add block' ? 'Name · e.g. Check columns' : 'Name') +
-      `<label>Description<textarea name="description" rows="4" placeholder="Explain the rule, result or exception…">${esc(initial.description ?? '')}</textarea></label>` +
-      '<button type="button" id="change-op" aria-expanded="false" aria-controls="picker"></button><div id="picker" hidden>' +
-      operationPicker(operationKey(initial.icon)) +
-      '</div>',
+      nameField(initial.name, 'Name', title === 'Add block' ? 'e.g. Check columns' : '') +
+      descriptionField(initial.description) +
+      operationPicker(operationKey(initial.icon)),
     submit,
     apply,
   )
-  const picker = dialog.querySelector('fieldset')
+  const picker = $('#picker')
   const toggle = $('#change-op')
-  toggle.onclick = () => {
-    const showing = $('#picker').hidden
-    $('#picker').hidden = !showing
-    toggle.setAttribute('aria-expanded', String(showing))
-    if (showing) picker.querySelector(':checked').focus()
-    else toggle.focus()
-  }
   const hint = picker.querySelector('.operation-hint')
-  const explain = (input) => {
+  const selectedOperation = () => picker.querySelector(':checked')
+  const explain = (input = selectedOperation()) => {
     const [label, description] = operations[input.value]
     hint.innerHTML = `<strong>${label}</strong> ${description}`
   }
-  const selectedHint = () => {
-    const input = picker.querySelector(':checked')
+  const showSelection = () => {
+    const input = selectedOperation()
     explain(input)
-    toggle.innerHTML =
-      'Operation ' +
-      glyph({ icon: input.value }, 16) +
-      esc(operations[input.value][0]) +
-      '<span class="spacer"></span>Change ' +
-      icon('chevron-down')
+    toggle.innerHTML = `<span>Operation</span>${icon(input.value, 15)}${esc(operations[input.value][0])}
+      <span class="op-action">${picker.hidden ? 'Change' : 'Done'}</span>${icon('chevron-down', 15)}`
+  }
+  toggle.onclick = () => {
+    picker.hidden = !picker.hidden
+    toggle.setAttribute('aria-expanded', String(!picker.hidden))
+    showSelection()
+    if (picker.hidden) toggle.focus()
+    else selectedOperation().focus()
   }
   picker.onpointerover = (event) => {
-    const input = event.target.closest('label')?.querySelector('input')
-    if (input) explain(input)
-    else selectedHint()
+    explain(event.target.closest('label')?.querySelector('input'))
   }
-  picker.onpointerleave = selectedHint
-  picker.onchange = selectedHint
-  picker.onfocusin = selectedHint
-  selectedHint()
+  picker.onpointerleave = () => explain()
+  picker.onchange = showSelection
+  picker.onfocusin = (event) => {
+    explain(event.target)
+    event.target.scrollIntoView({ block: 'nearest' })
+  }
+  showSelection()
 }
-function pointForBlock(w) {
-  // Prefer open space near the center of the current view.
-  const center = visibleView()
+function pointForBlock(w, center = visibleView()) {
   let candidate = { x: center.x, y: center.y }
   const free = ({ x, y }) =>
     scene.every(
@@ -1757,7 +1763,7 @@ const actions = {
     source = b.id
     selection()
   },
-  add: () => newBlock(),
+  add: (arg) => newBlock(arg ? JSON.parse(arg) : undefined),
   insert: (_, b) =>
     popup(
       b,
@@ -1954,11 +1960,12 @@ function connect(from, to) {
   modal(
     'Add arrow',
     scope(flow) +
-      '<p>' +
+      '<p class="arrow-endpoints" dir="auto">' +
       esc(definition(blockById(from)).name + ' → ' + definition(blockById(to)).name) +
       '</p>' +
       (replaces ? '<p>This replaces the automatic exit to End.</p>' : '') +
-      '<label>Condition (optional)<input type="text" name="label" placeholder="When does this happen? For example, File is valid"></label><label>Description<textarea name="description" rows="2"></textarea></label>',
+      '<label class="detail-field">Condition (optional)<input type="text" dir="auto" name="label" placeholder="e.g. File is valid"></label>' +
+      descriptionField(),
     'Add arrow',
     apply,
   )
@@ -1997,6 +2004,20 @@ canvas.addEventListener('focusin', (e) => {
 })
 function pointerStart(e) {
   return { x: e.clientX, y: e.clientY, point: worldPoint(e), view: { ...view }, pointer: e.pointerId }
+}
+canvas.oncontextmenu = (e) => {
+  if (!flow || busy || e.target.closest('input,textarea')) return
+  e.preventDefault()
+  if (drag) return
+  clearTimeout(inspectionTimer)
+  const point = worldPoint(e)
+  // A right-click on a card should never stack another block on top of it.
+  const placement = e.target.closest('[data-block]') ? pointForBlock(W, point) : point
+  menu.innerHTML =
+    button('back', 'arrow-left', 'Go back') +
+    button('add', 'square-plus', 'Create block', 'Create block', JSON.stringify(placement))
+  menu.querySelector('[data-action=back]').disabled = project.trail.length < 2
+  showMenu(canvas, new DOMRect(e.clientX, e.clientY))
 }
 $('#selection').onpointerdown = (e) => {
   if (drag || e.button !== 0 || !e.target.closest('[data-action=move]')) return
@@ -2106,6 +2127,7 @@ window.addEventListener('pointermove', (e) => {
     positionSelection()
     if (mapVisible) minimap(scene, visibleView(), canvas)
   } else if (drag.type === 'arrow') {
+    if (!drag.moved) canvas.setPointerCapture(e.pointerId)
     $('#draft').setAttribute('d', `M${drag.point.x} ${drag.point.y} L${x} ${y}`)
   } else {
     const rect = canvas.getBoundingClientRect()
@@ -2150,10 +2172,13 @@ function endDrag(e) {
       selection()
     } else if (selected.size === 1) queueInspection()
   } else if (type === 'arrow') {
+    // Selection changes reuse the wire SVG. Clear the drag line before
+    // connect() draws its own preview for a valid destination.
+    $('#draft').removeAttribute('d')
     const target =
-      e?.type === 'pointerup' && document.elementFromPoint(e.clientX, e.clientY)?.closest('.node')
+      e?.type === 'pointerup' && document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-block]')
     if (target && moved) connect(source, target.dataset.block)
-    else if (moved || mode !== 'connect') setMode('select')
+    else if (moved || mode !== 'connect' || e?.type !== 'pointerup') setMode('select')
     else selection()
   } else if (type === 'box' && moved) selection()
 }
@@ -2161,6 +2186,7 @@ window.addEventListener('pointerup', endDrag)
 window.addEventListener('pointercancel', endDrag)
 window.addEventListener('blur', () => {
   endDrag()
+  dismissMenu()
   space = false
   canvas.classList.remove('space')
 })
@@ -2187,6 +2213,7 @@ canvas.addEventListener(
   'wheel',
   (e) => {
     if (e.target.closest('input,textarea')) return
+    dismissMenu()
     const text = e.target.closest('.inline-description')
     if (text && text.scrollHeight > text.clientHeight && !e.ctrlKey) return
     e.preventDefault()
@@ -2204,14 +2231,14 @@ document.addEventListener('keydown', (e) => {
     $('#change-op').click()
     return
   }
-  if (drag?.type === 'move' && e.key === 'Escape') {
+  if ((drag?.type === 'move' || drag?.type === 'arrow') && e.key === 'Escape') {
     e.preventDefault()
     endDrag()
     return
   }
   if (busy || dialog.open || !project || drag) return
   if (!menu.hidden) {
-    const choices = [...menu.querySelectorAll('button')]
+    const choices = [...menu.querySelectorAll('button:enabled')]
     if (e.key === 'Escape') {
       e.preventDefault()
       dismissMenu(true)
