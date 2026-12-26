@@ -4,21 +4,40 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Flow Designer</title>
-    <link rel="icon" href="/brand.svg" />
+    <link rel="icon" type="image/svg+xml" sizes="any" href="/brand.svg?v=2" />
+    <link rel="preload" href="/roboto.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/review-graph.css" />
+    <link rel="stylesheet" href="/review-detail.css" />
     <script type="module" src="/app.js"></script>
   </head>
   <body>
     <header>
-      <img src="/brand.svg" alt="Flow Designer" width="28" height="28" />
+      <span class="brand" data-icon="workflow" role="img" aria-label="Flow Designer"></span>
       <button id="project" data-action="projects" aria-haspopup="true"></button>
       <i></i>
       <button data-action="toggle" data-icon="panel-left" aria-controls="explorer" title="Toggle Explorer">
         <span>Explorer</span>
       </button>
       <nav id="trail" aria-label="Current flow"></nav>
+      <div id="context"></div>
       <span id="workspace-error" role="alert"></span>
       <div class="spacer"></div>
+      <div id="expansion" role="group" aria-label="Block descriptions">
+        <button data-action="expandAll" title="Expand all descriptions" aria-label="Expand all">
+          <svg class="ico" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M4 5L8 1L12 5M4 11L8 15L12 11M2 8H14" />
+          </svg>
+          <span>Expand all</span>
+        </button>
+        <button data-action="collapseAll" title="Collapse all descriptions" aria-label="Collapse all">
+          <svg class="ico" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M4 1L8 5L12 1M4 15L8 11L12 15M2 8H14" />
+          </svg>
+          <span>Collapse all</span>
+        </button>
+      </div>
+      <i></i>
       <button class="icon" data-action="undo" data-icon="undo-2" title="Undo (Ctrl+Z)" disabled></button>
       <button
         class="icon"
@@ -29,9 +48,18 @@
       ></button>
       <i></i>
       <button class="icon" data-action="theme" aria-label="Dark mode" aria-pressed="false"></button>
+      <button
+        class="icon"
+        data-icon="panel-left"
+        data-action="detailsPanel"
+        title="Show details"
+        aria-label="Details"
+        aria-controls="inspector"
+        aria-expanded="false"
+      ></button>
       <input type="file" id="file" accept=".flow,.zip,application/zip" hidden />
     </header>
-    <main>
+    <main inert>
       <aside id="explorer">
         <div
           class="divider"
@@ -63,64 +91,68 @@
           <button data-action="help" data-icon="keyboard">Keyboard shortcuts</button>
         </div>
       </aside>
-      <section id="editor" aria-label="Flow editor">
-        <div id="canvas" tabindex="0" aria-label="Flow canvas">
-          <div id="world">
-            <svg id="wires" width="1" height="1"></svg>
-            <div id="labels"></div>
-            <div id="group-frame" aria-hidden="true" hidden></div>
-            <div id="nodes"></div>
+      <div id="workspace">
+        <section id="editor" aria-label="Flow editor">
+          <div id="canvas" tabindex="0" aria-label="Flow canvas">
+            <div id="world">
+              <svg id="wires" width="1" height="1"></svg>
+              <div id="labels"></div>
+              <div id="group-frame" aria-hidden="true" hidden></div>
+              <div id="nodes"></div>
+            </div>
+            <div id="marquee" hidden></div>
           </div>
-          <div id="marquee" hidden></div>
-        </div>
-        <div id="context"></div>
-        <div id="read-path" hidden></div>
-        <div id="return" hidden></div>
-        <div id="preview" hidden></div>
-        <div id="status" class="sr" role="status"></div>
-        <div id="views">
-          <button data-action="path">Path</button><button data-action="canvas">Canvas</button>
-          <button class="icon" data-action="viewMenu" title="View options" data-icon="ellipsis"></button>
-        </div>
-        <button id="quick-checks" data-action="checks"></button>
-        <div id="count"></div>
-        <div id="tools" class="float">
-          <button class="icon" data-action="select" data-icon="mouse-pointer-2" title="Select (V)"></button>
-          <button class="icon" data-action="hand" data-icon="hand" title="Pan (H or hold Space)"></button>
-          <button data-action="connect" data-icon="corner-down-right" title="Draw arrow (C)">
-            <span>Connect</span>
-          </button>
+          <div id="read-path" hidden></div>
+          <div id="preview" hidden></div>
+          <div id="status" class="sr" role="status"></div>
+          <div id="views">
+            <button data-action="path">Path</button><button data-action="canvas">Canvas</button>
+            <button class="icon" data-action="viewMenu" title="View options" data-icon="ellipsis"></button>
+          </div>
+          <div id="map" class="float" title="Click to navigate"></div>
+          <div id="selection" class="float" hidden></div>
+          <div id="empty" hidden></div>
+          <div id="hint" role="status" hidden></div>
+          <div id="toast" role="status" hidden></div>
+        </section>
+        <div id="bar" role="group" aria-label="Diagram tools">
+          <div id="tools">
+            <button class="icon" data-action="select" data-icon="mouse-pointer-2" title="Select (V)"></button>
+            <button class="icon" data-action="hand" data-icon="hand" title="Pan (H or hold Space)"></button>
+            <button data-action="connect" data-icon="corner-down-right" title="Draw arrow (C)" aria-label="Connect">
+              <span>Connect</span>
+            </button>
+            <i></i>
+            <button data-action="add" data-icon="square-plus" title="Add block (B)" aria-label="Add block"><span>Add block</span></button>
+            <button data-action="insert" data-icon="layers" title="Insert a flow reference" aria-label="Use flow">
+              <span>Use flow</span><span data-icon="chevron-down"></span>
+            </button>
+          </div>
+          <div id="return" hidden></div>
+          <div id="count"></div>
+          <button id="quick-checks" data-action="checks" aria-label="Checks"></button>
           <i></i>
-          <button data-action="add" data-icon="square-plus" title="Add block (B)">Add block</button>
-          <button data-action="insert" data-icon="layers" title="Insert a flow reference">
-            Use flow<span data-icon="chevron-down"></span>
-          </button>
+          <div id="zoom">
+            <button class="icon" data-action="minus" data-icon="minus" title="Zoom out"></button>
+            <button data-action="reset" title="Reset zoom to 100%">100%</button>
+            <button class="icon" data-action="plus" data-icon="plus" title="Zoom in"></button>
+            <i></i>
+            <button data-icon="scan" data-action="fit" title="Fit to view (F)" aria-label="Fit all"><span>Fit all</span></button>
+            <button data-action="read" title="Read selection" hidden>Read</button>
+            <button class="icon" data-action="viewMenu" title="View options" data-icon="ellipsis"></button>
+          </div>
         </div>
-        <div id="zoom" class="float">
-          <button class="icon" data-action="minus" data-icon="minus" title="Zoom out"></button>
-          <button data-action="reset" title="Reset zoom to 100%">100%</button>
-          <button class="icon" data-action="plus" data-icon="plus" title="Zoom in"></button>
-          <i></i>
-          <button data-icon="scan" data-action="fit" title="Fit to view (F)">Fit all</button>
-          <button data-action="read" title="Read selection" hidden>Read</button>
-          <button class="icon" data-action="viewMenu" title="View options" data-icon="ellipsis"></button>
-        </div>
-        <div id="map" class="float" title="Click to navigate"></div>
-        <div id="selection" class="float" hidden></div>
-        <div id="empty" hidden></div>
-        <div id="hint" role="status" hidden></div>
-        <div id="toast" role="status" hidden></div>
-      </section>
-      <section id="inspector" aria-label="Properties" hidden inert>
+      </div>
+      <section id="inspector" aria-label="Details" hidden inert>
         <div
           class="divider"
           id="properties-divider"
           role="separator"
           tabindex="0"
-          aria-label="Resize Properties"
+          aria-label="Resize Details"
           aria-controls="inspector"
           aria-orientation="vertical"
-          title="Drag to resize Properties · Double-click to reset"
+          title="Drag to resize Details · Double-click to reset"
         ></div>
         <div id="properties-content"></div>
       </section>

@@ -1,9 +1,25 @@
 import { operationKey, operations, positionTerminals } from './model.js'
 
-export const W = 206,
-  H = 68
-const width = (b) => (b.kind ? 108 : W)
-const height = (b) => (b.kind ? 52 : H)
+export const W = 240,
+  H = 40
+export const height = (b) => b.height ?? (b.kind ? 36 : H)
+
+// Scene copies carry their width so routing, selection and the minimap never
+// need to measure DOM text. Raw placements resolve their title on first draw.
+let ruler
+export function width(b, definition = b) {
+  if (b.kind) return b.kind === 'entry' ? 75 : 66
+  if (b.width !== undefined) return b.width
+  if (b.expanded || !definition?.name || typeof document === 'undefined') return W
+  if (!ruler) {
+    ruler = document.createElement('canvas').getContext('2d')
+    ruler.font = '670 16px Roboto, sans-serif'
+    ruler.letterSpacing = '-0.15px'
+  }
+  const title = ruler.measureText(definition.name.replace(/[ \t\r\n]+/g, ' ').trim())
+  // Disclosure, glyph and its gap, then either the open-flow button or inset.
+  return clamp(Math.ceil(title.width + 24 + 14 + 6 + (b.ref ? 28 : 14) + 1), 120, W)
+}
 export const $ = (s) => document.querySelector(s)
 export const esc = (s) =>
   String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
@@ -17,6 +33,13 @@ export function glyph(item, size = 19) {
 }
 export const locationStyle = (x, y) => `left:${x}px;top:${y}px`
 export const clamp = (n, min, max) => Math.max(min, Math.min(n, max))
+
+// Keep grid density and origin in sync with the graph at every zoom level.
+export function paintGrid(canvas, dx, dy, zoom) {
+  const gap = 24 * zoom * (zoom < 0.45 ? 4 : zoom < 0.75 ? 2 : 1)
+  canvas.style.backgroundPosition = `${dx}px ${dy}px`
+  canvas.style.backgroundSize = `${gap}px ${gap}px`
+}
 
 export function bounds(blocks) {
   let l = Infinity,
@@ -47,7 +70,7 @@ export function fit(blocks, canvas = $('#canvas'), routes = false) {
       box.b = Math.max(box.b, y + h)
     }
     if (paths.width || paths.height) extend(paths.x - 10, paths.y - 10, paths.width + 20, paths.height + 20)
-    for (const el of document.querySelectorAll('.label')) {
+    for (const el of document.querySelectorAll('#labels .label:not([hidden])')) {
       extend(
         el.offsetLeft - el.offsetWidth / 2,
         el.offsetTop - el.offsetHeight / 2,
@@ -60,80 +83,125 @@ export function fit(blocks, canvas = $('#canvas'), routes = false) {
     h = box.b - box.t,
     x = (box.r + box.l) / 2,
     y = (box.b + box.t) / 2
+  // Toolbars now sit outside the canvas. The phone view switch still floats
+  // over its top edge, so give it a little more clearance.
+  const vertical = canvas.clientWidth < 600 ? 112 : 80
   return {
     x,
     y,
-    zoom: clamp(Math.min((canvas.clientWidth - 80) / w, (canvas.clientHeight - 215) / h), 0.05, 1),
+    zoom: clamp(Math.min((canvas.clientWidth - 80) / w, (canvas.clientHeight - vertical) / h), 0.05, 1),
   }
+}
+
+// Review shares the editor's block shape, contents and metrics. Only the
+// controls and annotations differ. Preview ports have no editing actions.
+export function blockCard(b, d, review) {
+  const name = esc(d.name)
+  const type = b.kind ? '' : b.ref ? 'Flow reference' : 'Atomic block'
+  const title = review ? esc(review.title) : type ? name + ' · ' + type : name
+  const classes = b.kind ? ' boundary ' + b.kind : b.ref ? ' shared' : ''
+  const identity = review ? `data-key="block:${b.id}"` : `data-block="${b.id}"`
+  const style = `${locationStyle(b.x, b.y)};--step-width:${width(b, d)}px;--step-height:${height(b)}px`
+  const inspect = review ? 'role="button" tabindex="0"' : 'role="group"'
+  const ports = ['left', 'right', 'top', 'bottom'].map((side) => {
+    const attrs = review ? 'aria-hidden="true"' :
+      `data-port="${side}" title="${b.kind === 'end' ? 'Connect to End' : 'Drag to connect'}"`
+    return `<span class="port ${side}" ${attrs}></span>`
+  }).join('')
+  const extras = ports + (review?.notes || '')
+  const root = `class="node${classes}${review ? ' review-card ' + review.type : ''}" ${identity} style="${style}" title="${title}" aria-label="${title}"`
+  if (b.kind) return `<div ${root} ${inspect}>${icon(d.icon, 13)}${name}${extras}</div>`
+  const toggle = b.expanded ? 'Collapse description' : 'Expand description'
+  const description = `${review ? review.scope + '-' : ''}description-${b.id}`
+  const empty = !d.description.trim()
+  const text = empty ? (review ? 'No description' : 'Add description…') : d.description
+  const disclosure = review ? '' : `tabindex="-1" data-action="description" data-arg="${b.id}"`
+  const field = review
+    ? `${inspect} aria-label="${title}"${review.inline ? ' class="review-new"' : ''}`
+    : 'data-field="name"'
+  const open = review ? 'data-enter' : 'tabindex="-1" data-action="inside"'
+  const openName = review ? esc(review.open) : 'Open ' + name
+  return `<div ${root} role="group">
+    <div class="node-title">
+      <button type="button" class="disclosure" ${disclosure} title="${toggle}" aria-label="${toggle} for ${name}" aria-controls="${description}" aria-expanded="${!!b.expanded}">
+        ${icon(b.expanded ? 'chevron-down' : 'chevron-right', 15)}
+      </button>
+      ${glyph(d, 14)}<strong ${field} dir="auto">${name}</strong>
+      ${b.ref ? `<button type="button" class="open-flow" ${open} title="Open shared flow" aria-label="${openName}">${icon('arrow-up-right', 17)}</button>` : ''}
+    </div>
+    <div id="${description}" ${review ? '' : 'data-field="description"'} class="inline-description${empty ? ' empty' : ''}" dir="auto" ${b.expanded ? 'tabindex="0"' : 'hidden'}>${b.expanded ? esc(text) : ''}</div>
+    ${extras}
+  </div>`
 }
 
 export function cards(flow, resolve) {
-  const nodes = $('#nodes')
-  nodes.style.setProperty('--step-height', H + 'px')
-  nodes.style.setProperty('--step-width', W + 'px')
-  nodes.innerHTML = flow.blocks
-    .map((b) => {
-      const d = resolve(b)
-      const ports = ['left', 'right', 'top', 'bottom']
-        .map(
-          (p) =>
-            `<span class="port ${p}" data-port="${p}" title="${b.kind === 'end' ? 'Connect to End' : 'Drag to connect'}"></span>`,
-        )
-        .join('')
-      if (b.kind)
-        return `<div class="node boundary ${b.kind}" data-block="${b.id}" style="${locationStyle(b.x, b.y)};width:${width(b)}px;height:${height(b)}px" title="${d.name}" role="group" aria-label="${d.name}">${icon(d.icon, 15)}${d.name}${ports}</div>`
-      const toggle = b.expanded ? 'Collapse description' : 'Expand description'
-      const name = esc(d.name)
-      const type = b.ref ? 'Flow reference' : 'Atomic block'
-      return `<div class="node ${b.ref ? 'shared' : ''}" data-block="${b.id}" style="${locationStyle(b.x, b.y)}" title="${name} · ${type}" role="group" aria-label="${name} · ${type}">
-      <div class="node-title">
-        <button class="disclosure" tabindex="-1" data-action="description" data-arg="${b.id}" title="${toggle}" aria-label="${toggle} for ${name}" aria-controls="description-${b.id}" aria-expanded="${!!b.expanded}">
-          ${icon(b.expanded ? 'chevron-down' : 'chevron-right', 18)}
-        </button>
-        ${glyph(d, 19)}<strong dir="auto">${name}</strong>
-        ${b.ref ? `<button tabindex="-1" data-action="inside" title="Open shared flow" aria-label="Open ${name}">${icon('arrow-up-right', 18)}</button>` : ''}
-      </div>
-      <div id="description-${b.id}" class="inline-description" dir="auto" ${b.expanded ? 'tabindex="0"' : 'hidden'}>${b.expanded ? esc(d.description.trim() ? d.description : 'No description yet.') : ''}</div>
-      ${ports}
-    </div>`
-    })
-    .join('')
-  for (const b of flow.blocks) {
-    if (b.expanded) {
-      const el = nodes.querySelector('[data-block="' + b.id + '"]')
-      const body = el.querySelector('.inline-description')
-      if (body.scrollHeight > body.clientHeight)
-        body.insertAdjacentHTML(
-          'afterend',
-          '<button class="read-full" data-action="locate" data-arg="' +
-            flow.id +
-            ':' +
-            b.id +
-            '">Read in Properties</button>',
-        )
-    }
-  }
+  $('#nodes').innerHTML = flow.blocks.map((b) => blockCard(b, resolve(b))).join('')
 }
 
-// Expanded descriptions make room below their cards without editing saved coordinates.
-export function layoutCards(flow) {
-  const nodes = new Map(Array.from($('#nodes').children, (el) => [el.dataset.block, el]))
-  const blocks = flow.blocks.map((b) => ({
-    ...b,
-    extra: b.expanded ? Math.max(0, nodes.get(b.id).offsetHeight - H) : 0,
-  }))
-  const shifted = []
-  for (const b of [...blocks].sort((a, b) => a.y - b.y)) {
-    const originalY = b.y
-    for (const upper of shifted) {
-      if (b.kind || upper.kind) continue
-      if (Math.abs(b.x - upper.x) >= W + 8 || originalY - upper.originalY < H) continue
-      const gap = Math.min(54, originalY - upper.originalY - H)
-      b.y = Math.max(b.y, upper.y + H + upper.extra + gap)
+// Only the display copies move. An expanded card can now grow in both axes.
+// Place earlier rows first, preserving the horizontal order within each row.
+// Pinned terminals bound the available space even when they come last in the file.
+export function sceneBlocks(flow, measure) {
+  const blocks = flow.blocks.map((b) => ({ ...b, extra: 0, ...measure(b) }))
+  const original = new Map(flow.blocks.map((b) => [b.id, b]))
+  const placed = blocks.filter((b) => b.kind && b.pinned)
+  const steps = blocks.filter((b) => !b.kind).sort((a, b) => a.y - b.y || a.x - b.x)
+  let shifted = false
+  for (const b of steps) {
+    let y = b.y
+    place: for (;;) {
+      let left = -Infinity,
+        right = Infinity,
+        below = Infinity
+      for (const a of placed) {
+        const reading = !a.kind && (a.extra || b.extra)
+        const gap = reading ? 84 : 24
+        const bottom = a.y + height(a) / 2 + a.extra + gap + H / 2
+        if (y >= bottom || y + H / 2 + b.extra + gap <= a.y - height(a) / 2) continue
+        const distance = (width(a) + width(b)) / 2 + (reading ? 94 : 28)
+        // If a card above grew into this row, move down its column.
+        const saved = original.get(a.id)
+        if (Math.abs(a.x - b.x) < distance && b.y - saved.y >= H) {
+          y = bottom
+          continue place
+        }
+        if (saved.x <= b.x) left = Math.max(left, a.x + distance)
+        else right = Math.min(right, a.x - distance)
+        below = Math.min(below, bottom)
+      }
+      if (left <= right) {
+        const x = clamp(b.x, left, right)
+        if (x !== b.x || y !== b.y) shifted = true
+        b.x = x
+        b.y = y
+        break
+      }
+      // A pinned endpoint or a tall neighbor may close this entire gap.
+      // Each pass clears at least one more obstacle.
+      y = below
     }
-    if (b.extra || b.y !== originalY) shifted.push({ ...b, originalY })
+    placed.push(b)
   }
-  if (shifted.length) positionTerminals(flow, blocks)
+  if (shifted && blocks.some((b) => b.kind === 'entry')) positionTerminals(flow, blocks)
+  return blocks
+}
+
+// Block IDs can appear in the live editor and in both preview panes.
+function cardElements(layer) {
+  return new Map(Array.from(layer.children, (el) => [
+    el.dataset.block ?? el.dataset.key.slice('block:'.length), el,
+  ]))
+}
+
+export function layoutCards(flow, layer = $('#nodes')) {
+  const nodes = cardElements(layer)
+  const blocks = sceneBlocks(flow, (b) => {
+    const el = nodes.get(b.id)
+    return {
+      width: parseFloat(el.style.getPropertyValue('--step-width')),
+      extra: b.expanded ? Math.max(0, el.offsetHeight - H) : 0,
+    }
+  })
   for (const b of blocks) {
     const el = nodes.get(b.id)
     el.style.left = b.x + 'px'
@@ -210,12 +278,13 @@ function channelPath(from, to, channel) {
 
 // Plan both directions together. Order the parallel runs by the slope of
 // the pair, so that the inner run never cuts through the other one's elbow.
-function facingPorts(group, boxes) {
+function facingPorts(group, boxes, compactRows) {
   const { a, b } = group[0]
   if (a === b) return
   const dx = b.x - a.x,
     dy = b.y - a.y
-  const preferred = Math.abs(dx) >= Math.abs(dy) ? 0 : 1
+  // In compact previews leave the side ports for links within each row.
+  const preferred = compactRows && Math.abs(dy) >= 96 ? 1 : Math.abs(dx) >= Math.abs(dy) ? 0 : 1
   for (const axis of [preferred, 1 - preferred]) {
     const sign = Math.sign(axis ? dy : dx) || 1
     const start = face(a, axis, sign),
@@ -245,7 +314,8 @@ function facingPorts(group, boxes) {
 }
 
 function portSpan(p) {
-  return p.block.kind ? (p.axis ? 32 : 12) : p.axis ? 72 : H / 2 - 10
+  const faceSize = p.axis ? width(p.block) : height(p.block)
+  return Math.min(72, faceSize / 2 - 6)
 }
 const portKey = (p) => p.block.id + ':' + p.side
 function distributePorts(routes) {
@@ -268,7 +338,7 @@ function distributePorts(routes) {
     const step = Math.min(44, (2 * span) / (ends.length - 1))
     ends.forEach(({ p }, i) => (p.shift = (i - (ends.length - 1) / 2) * step))
     // Preserve a straight continuation alongside a diverging branch.
-    if (ends.length === 2 && ends[1].delta - ends[0].delta > 2 * span) {
+    if (ends.length === 2 && span >= 24 && ends[1].delta - ends[0].delta > 2 * span) {
       if (Math.abs(ends[0].delta) <= span) {
         ends[0].p.shift = 0
         ends[1].p.shift = span
@@ -544,7 +614,8 @@ function outsideRoute(a, b, used) {
 // While dragging, reuse unobstructed detours between stationary cards.
 // Rebuild from scratch on drop so the final layout is history-independent.
 function reusable(old, r, boxes, used) {
-  const fixed = (a, b) => a.x === b.x && a.y === b.y && a.extra === b.extra && a.kind === b.kind
+  const fixed = (a, b) =>
+    a.x === b.x && a.y === b.y && a.extra === b.extra && a.kind === b.kind && width(a) === width(b)
   const free = (p) => !used.get(portKey(p))?.includes(p.shift)
   return (
     old?.arrow === r.arrow &&
@@ -556,7 +627,7 @@ function reusable(old, r, boxes, used) {
   )
 }
 
-export function routeArrows({ blocks, arrows }, previous) {
+export function routeArrows({ blocks, arrows, compactRows }, previous) {
   const byId = new Map(blocks.map((b) => [b.id, b]))
   const boxes = blocks.map((b) => obstacle(b, 12))
   const pairs = new Map()
@@ -567,7 +638,7 @@ export function routeArrows({ blocks, arrows }, previous) {
     pairs.get(key).push(r)
     return r
   })
-  for (const group of pairs.values()) facingPorts(group, boxes)
+  for (const group of pairs.values()) facingPorts(group, boxes, compactRows)
   distributePorts(routes)
   const segments = [],
     used = new Map()
@@ -610,15 +681,16 @@ export function routeArrows({ blocks, arrows }, previous) {
   return routes
 }
 
-function drawPorts(routes) {
-  for (const el of document.querySelectorAll('.port.extra')) el.remove()
-  for (const el of document.querySelectorAll('.port.used')) {
+export function drawPorts(routes, layer = $('#nodes')) {
+  const nodes = cardElements(layer)
+  for (const el of layer.querySelectorAll('.port.extra')) el.remove()
+  for (const el of layer.querySelectorAll('.port.used')) {
     el.classList.remove('used')
     el.style.transform = ''
   }
   for (const { from, to } of routes)
     for (const p of [from, to]) {
-      const base = $(`[data-block="${p.block.id}"] .port.${p.side}`)
+      const base = nodes.get(p.block.id).querySelector(`.port.${p.side}`)
       let handle = base
       if (base.classList.contains('used')) {
         handle = base.cloneNode(false)
@@ -681,7 +753,9 @@ export function arrangeLabels(routes, blocks, segments, layer, svg) {
     let [w, h] = dimensions[index++]
     const options = []
     function candidate(cx, cy, inline = false, clearance = 0) {
-      const box = { x: cx - w / 2 - 4, y: cy - h / 2 - 4, w: w + 8, h: h + 8 }
+      // The middle label in a three-way branch has 14 px on either
+      // side before the next wire. Allow a full line and a 2 px buffer.
+      const box = { x: cx - w / 2 - 2, y: cy - h / 2 - 2, w: w + 4, h: h + 4 }
       if (boxes.some((o) => intersects([box.x, box.y], [box.x + box.w, box.y + box.h], o))) return
       // A caption between parallel lines can look like it belongs to either one.
       const buffer = clearance ? { ...box, y: box.y - clearance, h: box.h + 2 * clearance } : box
@@ -698,17 +772,26 @@ export function arrangeLabels(routes, blocks, segments, layer, svg) {
       if (
         points.length === 4 &&
         points[0][1] === points[1][1] &&
-        Math.abs(points[1][1] - points[2][1]) <= 24
+        Math.abs(points[1][1] - points[2][1]) <= Math.max(24, h + 12)
       ) {
         const room = Math.min(Math.abs(x - points[0][0]), Math.abs(points[3][0] - x))
         const jog = Math.abs(points[1][1] - points[2][1])
         // Leave visible line on both sides of an inline caption. Otherwise
         // try the open side of the arrow before the tighter fallbacks.
-        if (jog <= 10 && room >= w / 2 + Math.max(24, w / 2)) candidate(x, y, true)
+        if (jog <= 10 && room >= w / 2 + Math.max(24, w / 2)) candidate(x, y, true, 12)
         if (options.length) return
         const offset = (jog + h) / 2 + 7
         candidate(x, y - offset, false, 12)
         if (!options.length) candidate(x, y + offset, false, 12)
+        // If neither side is clear, try straddling the bend. A neighboring
+        // branch may leave room on just one of the two horizontal segments.
+        if (!options.length && room >= w / 2 + 4) {
+          candidate(x, y, true)
+          if (jog > 0) {
+            candidate(x, points[0][1], true)
+            candidate(x, points[3][1], true)
+          }
+        }
         if (options.length) return
       }
       const flat = points.every((p) => p[0] === points[0][0]) || points.every((p) => p[1] === points[0][1])
@@ -724,12 +807,14 @@ export function arrangeLabels(routes, blocks, segments, layer, svg) {
         for (const { p, q } of parts) {
           const horizontal = p[1] === q[1]
           const len = Math.hypot(q[0] - p[0], q[1] - p[1])
-          if (len < 32 || (inline && len < (horizontal ? w : h) + 32)) continue
-          for (const t of [0.5, 0.35, 0.65]) {
+          if (len < 32 || (inline && len < (horizontal ? w : h) + 12)) continue
+          // In compact layouts adjacent labels can share a short run
+          // if one shifts toward the end. Keep both arrowheads clear.
+          for (const t of [0.5, 0.35, 0.65, 0.25, 0.75, 0.2, 0.8]) {
             const cx = p[0] + (q[0] - p[0]) * t,
               cy = p[1] + (q[1] - p[1]) * t
             if (inline) {
-              if (Math.min(t, 1 - t) * len >= (horizontal ? w : h) / 2 + 15) candidate(cx, cy, true)
+              if (Math.min(t, 1 - t) * len >= (horizontal ? w : h) / 2 + 6) candidate(cx, cy, true)
             } else
               for (const sign of [-1, 1])
                 candidate(
@@ -761,7 +846,7 @@ export function arrangeLabels(routes, blocks, segments, layer, svg) {
       boxes.push(best.box)
     } else {
       // A crowded crossing may have no room even for an ellipsis. The wire
-      // remains selectable and its full condition is available in Properties.
+      // remains selectable and its full condition is available in Details.
       el.hidden = true
       const line = svg.querySelector(`[data-edge="${arrow.id}"]`)
       const title = document.createElementNS('http://www.w3.org/2000/svg', 'title')
@@ -782,7 +867,7 @@ export function drawingPaths(routes) {
   return { paths, segments }
 }
 export function wires(flow, arrowName, previous) {
-  const markers = ['var(--wire)', 'var(--track)']
+  const markers = ['var(--wire)', 'var(--track)', 'var(--wire-hover)']
     .map(
       (color, i) =>
         `<marker id="tip${i}" viewBox="0 0 10 10" markerWidth="7" markerHeight="7" refX="9" refY="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10L2 5Z" fill="${color}"/></marker>`,
@@ -796,11 +881,11 @@ export function wires(flow, arrowName, previous) {
   for (const [index, { arrow, x, y }] of routes.entries()) {
     const path = geometry.paths[index]
     paths.push(
-      `<g class="wire" role="img" aria-label="${esc(arrowName(arrow))}" data-edge="${arrow.id}"><path d="${path}" class="hit"/><path d="${path}" marker-end="url(#tip0)"/></g>`,
+      `<g class="wire${arrow.auto ? ' auto' : ''}" role="img" aria-label="${esc(arrowName(arrow))}" data-edge="${arrow.id}"><path d="${path}" class="hit"/><path d="${path}" marker-end="url(#tip0)"/></g>`,
     )
     if (arrow.label)
       labels.push(
-        `<div class="label" data-edge="${arrow.id}" title="${esc(arrow.label)}" style="${locationStyle(x, y)}">${esc(arrow.label)}</div>`,
+        `<div class="label" data-field="label" data-edge="${arrow.id}" title="${esc(arrow.label)}" style="${locationStyle(x, y)}">${esc(arrow.label)}</div>`,
       )
   }
   $('#wires').innerHTML =

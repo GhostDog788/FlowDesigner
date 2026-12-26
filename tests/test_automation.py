@@ -16,6 +16,7 @@ from urllib.request import Request, urlopen
 
 from designer import create_server
 from flow_edits import apply_edits, changes
+from flow_layout import card_width
 from flow_read import issues, outline
 from project import (
     Invalid,
@@ -103,8 +104,76 @@ class EngineTests(unittest.TestCase):
         )
         for key in ("a", "b", "c", "entry"):
             self.assertEqual(block(out, key), block(p, key))
-        self.clearance(out["flows"][0])
+        self.clearance(out)
         self.assertNotIn("pinned", block(apply_edits(out, LAYOUT), "entry"))
+
+    def test_compact_columns_follow_names_and_conditions(self):
+        def distance(name="OK", label="", *extra):
+            batch = [
+                add("a"),
+                add("b", name=name),
+                {**link("ab", "a", "b"), "label": label},
+                *extra,
+            ]
+            p = apply_edits(new_project("Columns"), batch)
+            return block(p, "b")["x"] - block(p, "a")["x"]
+
+        # 120 px minimum width, 240 px maximum, plus 100 px between edges.
+        self.assertEqual(distance(), 220)
+        self.assertEqual(distance("W" * 200), 280)
+        self.assertGreater(distance("Prepare update"), distance())
+        self.assertGreater(distance("OK", "All mandatory fields are present"), 220)
+        self.assertGreater(distance("OK", "", link("second", "a", "b")), 220)
+        self.assertGreater(distance("OK", "", link("retry", "b", "a")), 220)
+        self.assertGreater(distance("OK", "", link("retry", "a", "a")), 220)
+
+    def test_shared_fallback_and_saved_reading_state(self):
+        p = apply_edits(new_project("Fork"), BATCH + [link("fallback", "b", "c")])
+        self.assertEqual(block(p, "b")["x"], block(p, "c")["x"])
+        self.assertEqual(block(p, "c")["y"] - block(p, "b")["y"], 184)
+        block(p, "b")["expanded"] = True
+        block(p, "end")["x"] += 39  # Previous editor's unpinned offset.
+        p["flows"][0]["view"] = {"x": 4, "y": 3, "zoom": 0.8}
+        p["trail"][0]["view"] = {"x": 50, "y": 3, "zoom": 1}
+        renamed = apply_edits(
+            p,
+            [
+                {"op": "update_flow", "flow": "sub", "name": "W" * 200},
+                {"op": "update_block", "flow": "main", "id": "a", "name": "OK"},
+            ],
+        )
+        self.assertEqual(renamed["trail"], p["trail"])
+        self.assertEqual(renamed["flows"][0]["view"], p["flows"][0]["view"])
+        for b in p["flows"][0]["blocks"]:
+            self.assertEqual(
+                block(renamed, b["id"]), b if b["id"] != "a" else {**b, "name": "OK"}
+            )
+        out = apply_edits(renamed, LAYOUT)
+        self.assertEqual(block(out, "b")["x"] - block(out, "a")["x"], 280)
+        self.assertTrue(block(out, "b")["expanded"])
+        self.assertNotIn("expanded", block(out, "c"))
+        self.assertIsNone(out["flows"][0]["view"])
+        self.assertIsNone(out["trail"][0]["view"])
+        self.assertEqual(import_project(export_project(out)), out)
+
+    def test_add_first_block_with_pinned_entry(self):
+        p = apply_edits(new_project("Empty"), LAYOUT)
+        block(p, "entry").update(x=0, y=0, pinned=True)
+        out = apply_edits(p, [add("a")])
+        self.assertEqual(block(out, "entry"), block(p, "entry"))
+        self.clearance(out)
+
+    def test_boundary_labels_preserve_coordinates_until_layout(self):
+        p = apply_edits(new_project("Boundary"), [add("a")])
+        self.assertEqual(block(p, "entry")["x"], -205)
+        self.assertEqual(block(p, "end")["x"], 205)
+        edit = {"op": "update_arrow", "flow": "main", "label": "Done"}
+        out = apply_edits(p, [{**edit, "id": "start"}, {**edit, "id": "exit-a"}])
+        self.assertEqual(out["flows"][0]["blocks"], p["flows"][0]["blocks"])
+        self.assertFalse(any(a.get("auto") for a in out["flows"][0]["arrows"]))
+        arranged = apply_edits(out, LAYOUT)
+        self.assertEqual(block(arranged, "entry")["x"], -360)
+        self.assertEqual(block(arranged, "end")["x"], 360)
 
     def test_implicit_exits_and_cascading_changes(self):
         p = apply_edits(new_project("Sample"), BATCH)
@@ -187,11 +256,16 @@ class EngineTests(unittest.TestCase):
                 apply_edits(p, [{"op": "rename_project", "name": "Attempt"}, bad])
             self.assertEqual(p, original)
 
-    def clearance(self, flow):
-        for a, b in combinations(flow["blocks"], 2):
-            self.assertTrue(
-                abs(a["x"] - b["x"]) >= 220 or abs(a["y"] - b["y"]) >= 90, (a, b)
-            )
+    def clearance(self, project):
+        definitions = {f["id"]: f for f in project["flows"]}
+        for flow in project["flows"]:
+            widths = {b["id"]: card_width(b, definitions) for b in flow["blocks"]}
+            for a, b in combinations(flow["blocks"], 2):
+                if abs(a["y"] - b["y"]) >= 90:
+                    continue
+                half = (widths[a["id"]] + widths[b["id"]]) / 2
+                gap = 47 if "kind" in a or "kind" in b else 100
+                self.assertGreaterEqual(abs(a["x"] - b["x"]) - half, gap, (a, b))
 
     def test_layout_samples_and_legacy(self):
         projects = [example()] + [
@@ -204,8 +278,7 @@ class EngineTests(unittest.TestCase):
             self.assertEqual(p, old)
             self.assertEqual(issues(out), [])
             self.assertEqual(apply_edits(out, LAYOUT), out)
-            for f in out["flows"]:
-                self.clearance(f)
+            self.clearance(out)
             if p["name"] != "CSV Processor":
                 for d in changes(p, out):
                     self.assertEqual(d["action"], "modified")
@@ -223,7 +296,7 @@ class EngineTests(unittest.TestCase):
                 for i in range(rng.randrange(n * 3))
             )
             p = apply_edits(new_project("Random"), batch)
-            self.clearance(p["flows"][0])
+            self.clearance(p)
             self.assertEqual(apply_edits(p, LAYOUT), p)
             self.assertEqual(import_project(export_project(p)), p)
 

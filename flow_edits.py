@@ -21,9 +21,9 @@ def fresh(used, prefix):
 
 
 def terminals(f):
-    """Upgrade v1 legacy flows just as the editor does, using repeatable IDs."""
+    """Upgrade legacy flows with repeatable IDs. Return whether endpoints were added."""
     if any(b.get("kind") == "entry" for b in f["blocks"]):
-        return
+        return False
     used = set(index(f["blocks"]))
     entry, end = fresh(used, "entry"), fresh(used, "end")
     f["blocks"].insert(0, {"id": entry, "kind": "entry", "x": -260, "y": 0})
@@ -38,6 +38,7 @@ def terminals(f):
             }
         )
     f["entry"] = entry
+    return True
 
 
 def sync(f):
@@ -90,7 +91,7 @@ def apply_edits(original, operations):
     project = deepcopy(original)
     flows = index(project["flows"])
     # Build per-flow indexes lazily. Adding a long chain should stay linear.
-    touched, layouts = {}, set()
+    touched, layouts, reposition = {}, set(), set()
     pending = defaultdict(set)
 
     def edit(item):
@@ -138,8 +139,17 @@ def apply_edits(original, operations):
             fields(data, "")
             layouts.add(fid)
             return
+        # Text edits, including conditions, leave automatic endpoints alone.
+        if op not in ("update_block", "update_arrow") or data.keys() & {
+            "x",
+            "y",
+            "source",
+            "target",
+        }:
+            reposition.add(fid)
         if fid not in touched:
-            terminals(f)
+            if terminals(f):
+                reposition.add(fid)
             touched[fid] = {"block": index(f["blocks"]), "arrow": index(f["arrows"])}
         blocks, arrows = touched[fid]["block"], touched[fid]["arrow"]
         if op == "add_flow":
@@ -257,15 +267,15 @@ def apply_edits(original, operations):
     for fid in touched.keys() | layouts:
         f = flows[fid]
         new = pending[fid]
-        if fid in layouts or (new and len(new) == len(f["blocks"]) - 2):
-            arrange(f)
+        if fid in layouts:
+            arrange(f, definitions=flows)
             f["view"] = None
             for step in trail:
                 if step["flow"] == fid:
                     step["view"] = None
         elif new:
-            arrange(f, new)
-        else:
+            arrange(f, new, definitions=flows)
+        elif fid in reposition:
             boundaries(f)
     validate(project)
     return project

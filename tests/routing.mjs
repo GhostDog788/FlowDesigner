@@ -1,6 +1,6 @@
 // Run with Node 22+ from the repository root: node tests/routing.mjs
 import assert from 'node:assert/strict'
-import { routeArrows, W, H } from '../web/diagram.js'
+import { routeArrows, sceneBlocks, width, height, bounds, W, H } from '../web/diagram.js'
 
 const card = (id, x, y, extra = 0, kind) => ({ id, x, y, extra, kind })
 const pair = [
@@ -10,13 +10,68 @@ const pair = [
 let count = 0,
   diagrams = 0
 const coords = (b) => {
-  const hw = b.kind ? 54 : W / 2,
-    hh = b.kind ? 26 : H / 2
+  const hw = (b.kind === 'entry' ? 75 : b.kind === 'end' ? 66 : (b.width ?? W)) / 2,
+    hh = b.kind ? 18 : 20
   return [
     [b.x - hw, b.x + hw],
     [b.y - hh, b.y + hh + b.extra],
   ]
 }
+
+// Both placements have room when collapsed. At reading width their rectangles
+// would overlap by 20px and the rightmost would be pushed onto the pinned End.
+const compact = {
+  blocks: [
+    { ...card(0, -205, 0, 0, 'entry'), pinned: true },
+    card(1, 0, 0),
+    card(2, 220, 0),
+    card(3, 220, 184),
+    { ...card(4, 425, 0, 0, 'end'), pinned: true },
+  ],
+  arrows: [],
+}
+const saved = structuredClone(compact)
+const open = (ids) =>
+  sceneBlocks(compact, (b) =>
+    b.kind ? {} : ids.includes(b.id) ? { width: 240, extra: 172 } : { width: 120 },
+  )
+const closed = open([])
+assert.equal(width(closed[1]), 120)
+assert.equal(height(closed[1]), 40)
+assert.equal(bounds([closed[1]]).w, 120)
+for (const ids of [[1], [1, 2], [1, 2, 3]]) {
+  const scene = open(ids)
+  assert.deepEqual(scene[0], closed[0])
+  assert.deepEqual(scene[4], closed[4])
+  assert.equal(bounds([scene[1]]).h, 212)
+  for (const [i, a] of scene.entries()) {
+    for (const b of scene.slice(i + 1)) {
+      const separated = coords(a).some(([lo, hi], axis) => {
+        const [x, y] = coords(b)[axis]
+        return hi < x || y < lo
+      })
+      assert.ok(separated, 'Expansion must not cover a card or pinned terminal')
+    }
+  }
+}
+assert.deepEqual(open([]), closed)
+assert.deepEqual(compact, saved)
+
+// Unpinned terminals follow their neighbors in the temporary scene only.
+const free = {
+  entry: 0,
+  blocks: compact.blocks.map((b) => ({ ...b, pinned: false })),
+  arrows: [
+    { id: 'first', source: 0, target: 1 },
+    { id: 'last', source: 2, target: 4, auto: true },
+  ],
+}
+const spread = sceneBlocks(free, (b) => (b.kind ? {} : { width: 240, extra: 172 }))
+assert.ok(spread[2].x > free.blocks[2].x)
+assert.ok(spread[3].y > free.blocks[3].y)
+assert.equal(spread[4].x - spread[2].x, free.blocks[4].x - free.blocks[2].x)
+assert.equal(free.blocks[4].x, 425)
+
 function segments(route) {
   return route.points
     .slice(1)
@@ -71,6 +126,19 @@ function disjoint(routes) {
         }
     }
 }
+
+// Unequal and odd widths must keep the tips on the real edges in both
+// directions. A narrow card must also contain every top and bottom port.
+for (const w of [120, 153, 191, 240])
+  for (const other of [120, 145, 189, 240]) {
+    const source = { ...card(0, 0, 0), width: w }
+    const target = { ...card(1, (w + other) / 2 + 100, 0), width: other }
+    const across = check([source, target], pair)
+    disjoint(across)
+    assert.equal(across[0].points[0][0], w / 2)
+    assert.equal(across[0].points.at(-1)[0], w / 2 + 100 - 6)
+    disjoint(check([source, { ...target, x: 0, y: 184 }], [...pair, ...pair]))
+  }
 
 // The reported pair, reflected and transposed. Moving across the former
 // 24px threshold must never create an excursion around the outside.
@@ -169,12 +237,18 @@ for (let trial = 0; trial < 500; trial++) {
   )
   const links = Array.from({ length: n + 4 }, () => [rand(n), rand(n)])
   check(blocks, links)
+  check(
+    blocks.map((b) => (b.kind || b.extra > 54 ? b : { ...b, width: 120 + (b.x % 121), extra: 0 })),
+    links,
+  )
 }
 // A drag can push a previously clear detour through another card. The
 // cached route must be discarded even though its endpoints did not move.
 const moving = { blocks: [...row, card(3, 360, 400)], arrows: [{ id: 'skip', source: 0, target: 2 }] }
 const prior = routeArrows(moving)
-const dragged = { ...moving, blocks: [...row, card(3, 360, prior[0].points[1][1] - 42)] }
+const resized = { ...moving, blocks: moving.blocks.map((b) => (b.id === 0 ? { ...b, width: 120 } : b)) }
+assert.deepEqual(routeArrows(resized, prior), routeArrows(resized))
+const dragged = { ...moving, blocks: [...row, card(3, 360, prior[0].points[1][1] - H / 2 - 8)] }
 const revised = routeArrows(dragged, prior)
 assert.notDeepEqual(revised[0].points, prior[0].points)
 assert.deepEqual(revised, routeArrows(dragged))

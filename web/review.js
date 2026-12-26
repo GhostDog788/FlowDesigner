@@ -1,366 +1,10 @@
-import {
-  $,
-  bounds,
-  esc,
-  icon,
-  clamp,
-  routeArrows,
-  drawingPaths,
-  arrangeLabels,
-  locationStyle,
-  W,
-  H,
-} from './diagram.js'
-import { terminals, operationKey } from './model.js'
+import { $, esc, icon } from './diagram.js'
+import { camera } from './review-camera.js'
+import { comparisonGraphs, drawDiagram } from './review-graph.js'
+import { changeDetail, describe, kinds, titleOf, tool } from './review-format.js'
 
-const kinds = {
-  added: ['Added', 'plus', 'green'],
-  modified: ['Changed', 'pencil', 'violet'],
-  removed: ['Removed', 'minus', 'danger'],
-}
 const word = (n, noun) => n + ' ' + noun + (n === 1 ? '' : 's')
-const titleOf = (block, defs) =>
-  block.kind ? terminals[block.kind] : block.ref ? defs.get(block.ref) : block
-const tool = (id, symbol, title, label = '') =>
-  `<button type="button" id="${id}" aria-label="${title}" title="${title}">${icon(symbol)}${label ? '<span>' + label + '</span>' : ''}</button>`
-
-// Independent camera. Reviewing even a deeply nested flow never writes a saved view.
-function camera(inspect) {
-  const viewport = $('#review-viewport'),
-    world = $('.review-world')
-  const indicator = $('#review-percent')
-  let x = 0,
-    y = 0,
-    zoom = 1,
-    fitted = true,
-    auto = true,
-    box,
-    attention
-  function paint() {
-    const dx = viewport.clientWidth / 2 - x * zoom,
-      dy = viewport.clientHeight / 2 - y * zoom
-    world.style.transform = `translate(${dx}px,${dy}px) scale(${zoom})`
-    viewport.style.backgroundPosition = `${dx}px ${dy}px`
-    const step = zoom * 24 * (zoom < 0.35 ? 4 : zoom < 0.68 ? 2 : 1)
-    viewport.style.backgroundSize = `${step}px ${step}px`
-    indicator.textContent = Math.round(100 * zoom) + '%'
-  }
-  function fit() {
-    if (!box || !viewport.clientWidth || !viewport.clientHeight) return
-    fitted = true
-    x = (box.l + box.r) / 2
-    y = (box.t + box.b) / 2
-    zoom = clamp(
-      Math.min(
-        (viewport.clientWidth - 58) / (box.r - box.l),
-        (viewport.clientHeight - 125) / (box.b - box.t),
-      ),
-      0.025,
-      1.25,
-    )
-    // On phones an entire wide diagram can be illegible. Start near the
-    // changes and leave an explicit Fit all available for the overview.
-    if (auto && zoom < 0.5 && attention.length) {
-      const area = bounds(attention)
-      const readable = Math.min(
-        (viewport.clientWidth - 30) / area.w,
-        (viewport.clientHeight - 115) / area.h,
-        1,
-      )
-      const distance = (p) => Math.hypot(p.x - area.x, p.y - area.y)
-      const target = readable >= 0.6 ? area : attention.reduce((p, q) => (distance(p) < distance(q) ? p : q))
-      zoom = clamp(readable, 0.73, 1)
-      x = target.x
-      y = target.y
-    }
-    paint()
-  }
-  function scale(z, dx = 0, dy = 0) {
-    const next = clamp(z, 0.025, 4)
-    x += dx * (1 / zoom - 1 / next)
-    y += dy * (1 / zoom - 1 / next)
-    zoom = next
-    fitted = false
-    paint()
-  }
-  function move(dx, dy) {
-    x += dx / zoom
-    y += dy / zoom
-    fitted = false
-    paint()
-  }
-  function focus(point) {
-    if (!point) return
-    x = point.x
-    y = point.y
-    zoom = Math.max(zoom, Math.min(1.08, (viewport.clientWidth - 36) / W))
-    fitted = false
-    paint()
-  }
-  const resize = new ResizeObserver(() => (fitted ? fit() : paint()))
-  resize.observe(viewport)
-  $('#review-plus').onclick = () => scale(zoom * 1.22)
-  $('#review-minus').onclick = () => scale(zoom / 1.22)
-  indicator.onclick = () => scale(1)
-  const fitAll = () => {
-    auto = false
-    fit()
-  }
-  $('#review-fit').onclick = fitAll
-  viewport.onwheel = (e) => {
-    e.preventDefault()
-    const r = viewport.getBoundingClientRect()
-    scale(
-      zoom * Math.exp(-clamp(e.deltaY * (e.deltaMode ? 18 : 1), -200, 200) * 0.002),
-      e.clientX - r.left - r.width / 2,
-      e.clientY - r.top - r.height / 2,
-    )
-  }
-  viewport.onkeydown = (e) => {
-    const shifts = { ArrowLeft: [-64, 0], ArrowRight: [64, 0], ArrowUp: [0, -64], ArrowDown: [0, 64] }
-    if (shifts[e.key]) move(...shifts[e.key])
-    else if (['+', '='].includes(e.key)) scale(zoom * 1.22)
-    else if (e.key === '-') scale(zoom / 1.22)
-    else if (['0', 'f', 'F'].includes(e.key)) fitAll()
-    else return
-    e.preventDefault()
-  }
-  // Track the center of the gesture so pinch and drag work together.
-  const pointers = new Map()
-  let start,
-    dragged = false
-  function gesture() {
-    const [a, b = a] = pointers.values()
-    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) }
-  }
-  viewport.onpointerdown = (e) => {
-    if (e.button !== 0 && e.button !== 1) return
-    if (!pointers.size) {
-      start = { x: e.clientX, y: e.clientY }
-      dragged = false
-    } else dragged = true
-    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
-    e.target.setPointerCapture(e.pointerId)
-    viewport.classList.add('panning')
-  }
-  viewport.onpointermove = (e) => {
-    if (!pointers.has(e.pointerId)) return
-    const a = gesture()
-    if (!dragged && Math.hypot(e.clientX - start.x, e.clientY - start.y) < 4) return
-    dragged = true
-    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
-    const b = gesture()
-    if (a.d && b.d) {
-      const rect = viewport.getBoundingClientRect()
-      scale((zoom * b.d) / a.d, a.x - rect.left - rect.width / 2, a.y - rect.top - rect.height / 2)
-    }
-    move(a.x - b.x, a.y - b.y)
-  }
-  viewport.onpointerup =
-    viewport.onpointercancel =
-    viewport.onlostpointercapture =
-      (e) => {
-        pointers.delete(e.pointerId)
-        if (!pointers.size) viewport.classList.remove('panning')
-      }
-  viewport.onclick = (e) => {
-    if (e.detail && dragged) return
-    const target = e.target.closest('[data-key]')
-    inspect(target?.dataset.key, !!e.target.closest('[data-enter]'))
-  }
-  return {
-    frame(next, reset, points) {
-      if (reset) auto = true
-      attention = points
-      box = next
-      if (reset || fitted) fit()
-      else paint()
-    },
-    focus,
-    snapshot: () => ({ x, y, zoom, fitted, auto }),
-    restore(saved) {
-      ;({ x, y, zoom, fitted, auto } = saved)
-      if (fitted) fit()
-      else paint()
-    },
-    dispose: () => resize.disconnect(),
-  }
-}
-
-// Keep review elements separate from the editor's selection and drag targets.
-function drawDiagram(flow, defs, changes, changedFlows) {
-  const byId = new Map(flow.blocks.map((b) => [b.id, b]))
-  const status = new Map(changes.map((d) => [d.kind + ':' + d.id, d.action]))
-  const centers = new Map()
-  const svg = $('.review-map'),
-    layer = $('.review-labels'),
-    nodes = $('.review-nodes')
-  const box = bounds(flow.blocks)
-  const routes = routeArrows(flow)
-  const { paths, segments } = drawingPaths(routes)
-  const markers = ['plain', ...Object.keys(kinds)]
-    .map(
-      (k) =>
-        `<marker id="review-tip-${k}" viewBox="0 0 10 10" markerWidth="7" markerHeight="7" refX="9" refY="5" orient="auto">
-      <path d="M0 0L10 5L0 10L2 5Z" fill="var(--${kinds[k]?.[2] || 'wire'})"/></marker>`,
-    )
-    .join('')
-  const labels = []
-  const wires = routes.map(({ arrow: a, x, y, points }, i) => {
-    for (const [px, py] of points) {
-      box.l = Math.min(box.l, px)
-      box.r = Math.max(box.r, px)
-      box.t = Math.min(box.t, py)
-      box.b = Math.max(box.b, py)
-    }
-    const key = 'arrow:' + a.id,
-      type = status.get(key) || 'plain'
-    const title = [
-      kinds[type]?.[0],
-      titleOf(byId.get(a.source), defs).name,
-      a.label,
-      titleOf(byId.get(a.target), defs).name,
-    ]
-      .filter(Boolean)
-      .join(' → ')
-    centers.set(key, { x, y })
-    if (a.label)
-      labels.push(
-        `<button type="button" class="review-label ${type}" data-key="${key}" style="${locationStyle(x, y)}" title="${esc(a.label)}">${esc(a.label)}</button>`,
-      )
-    return `<g class="${type}" role="button" tabindex="0" aria-label="${esc(title)}" data-key="${key}" data-edge="${a.id}">
-      <path d="${paths[i]}" class="review-hit"/><path class="review-line" d="${paths[i]}" marker-end="url(#review-tip-${type})"/></g>`
-  })
-  svg.innerHTML = '<defs>' + markers + '</defs>' + wires.join('')
-  svg.onkeydown = (e) => {
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault()
-      e.target.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    }
-  }
-  layer.innerHTML = labels.join('')
-  arrangeLabels(routes, flow.blocks, segments, layer, svg)
-  for (const label of layer.children) {
-    if (label.hidden) continue
-    const x = label.offsetLeft,
-      y = label.offsetTop
-    centers.set(label.dataset.key, { x, y })
-    box.l = Math.min(box.l, x - label.offsetWidth / 2)
-    box.r = Math.max(box.r, x + label.offsetWidth / 2)
-    box.t = Math.min(box.t, y - label.offsetHeight / 2)
-    box.b = Math.max(box.b, y + label.offsetHeight / 2)
-  }
-  nodes.innerHTML = flow.blocks
-    .map((b) => {
-      const key = 'block:' + b.id,
-        item = titleOf(b, defs)
-      const type = status.get(key) || (changedFlows.has(b.ref) ? 'nested' : 'plain')
-      centers.set(key, b)
-      const mark = kinds[type]
-      const detail = mark ? mark[0] + ' · ' : type === 'nested' ? 'Changes inside · ' : ''
-      return `<div class="review-card ${type} ${b.kind || ''}" data-key="${key}" style="${locationStyle(b.x, b.y)};width:${b.kind ? 108 : W}px;height:${b.kind ? 52 : H}px">
-      <button type="button" title="${esc(detail + item.name)}" aria-label="${esc(detail + item.name)}">${icon(b.kind ? item.icon : operationKey(item.icon), 17)}<span>${esc(item.name)}</span></button>
-      ${b.ref ? `<button type="button" data-enter title="Open ${esc(item.name)}" aria-label="Open ${esc(item.name)}">${icon('arrow-up-right')}</button>` : ''}
-      ${mark ? `<b>${icon(mark[1], 14)}</b>` : ''}</div>`
-    })
-    .join('')
-  return { box, centers }
-}
-
-// Explain edits in terms of the diagram, keeping storage fields out of the reading path.
-function describe(change, pair, definitions) {
-  const { kind, action, id, before, after } = change
-  const index = after ? 1 : 0,
-    f = pair[index],
-    defs = definitions[index]
-  const name = (key) =>
-    titleOf(
-      f.blocks.find((b) => b.id === key),
-      defs,
-    ).name
-  const fields = Object.keys(after || before)
-  const position = fields.every((k) => ['x', 'y', 'pinned'].includes(k))
-  let title = f?.name || 'Project settings'
-  let summary = kinds[action][0] + ' ' + (kind === 'block' ? 'step' : kind)
-  if (kind === 'block') title = name(id)
-  if (kind === 'arrow') {
-    const a = f.arrows.find((a) => a.id === id)
-    title = name(a.source) + ' → ' + name(a.target)
-    if (a.label && action !== 'modified') summary += ' · ' + a.label
-    if (a.auto) summary = action === 'removed' ? 'Replaced automatic exit' : 'Automatic exit'
-  }
-  if (action === 'modified') {
-    if (position) summary = 'Moved'
-    else if (fields.includes('name')) summary = 'Previously ' + before.name
-    else if (fields.includes('label'))
-      summary = (before.label || 'No label') + ' → ' + (after.label || 'No label')
-    else if (fields.includes('description')) summary = 'Description changed'
-    else if (fields.includes('source') || fields.includes('target')) summary = 'Rerouted'
-    else if (fields.includes('view')) summary = 'View reset'
-    else if (fields.includes('trail')) summary = 'Navigation updated'
-  }
-  const value = (data, i) => {
-    const current = pair[i],
-      names = definitions[i]
-    const step = (key) =>
-      titleOf(
-        current.blocks.find((b) => b.id === key),
-        names,
-      ).name
-    const parts = []
-    if (position) {
-      const block = current.blocks.find((b) => b.id === id)
-      parts.push(`Position (${Math.round(block.x)}, ${Math.round(block.y)})`)
-    }
-    if ('name' in data) parts.push(data.name)
-    if (data.ref) parts.push('Uses ' + names.get(data.ref).name)
-    if ('source' in data || 'target' in data) {
-      const arrow = current.arrows.find((a) => a.id === id)
-      parts.push(step(arrow.source) + ' → ' + step(arrow.target))
-    }
-    if ('label' in data) parts.push(data.label ? '“' + data.label + '”' : 'No label')
-    if ('description' in data) parts.push(data.description || 'No description')
-    if ('icon' in data && action === 'modified') parts.push('Icon · ' + data.icon)
-    if ('auto' in data) parts.push(data.auto ? 'Automatic exit' : 'Explicit exit')
-    if ('pinned' in data) parts.push(data.pinned ? 'Pinned' : 'Follows steps')
-    if ('view' in data)
-      parts.push(data.view ? 'Saved zoom ' + Math.round(data.view.zoom * 100) + '%' : 'Automatic zoom')
-    if (data.trail) parts.push(data.trail.map((s) => names.get(s.flow)?.name).join(' / '))
-    return parts.map((t) => `<div>${esc(t)}</div>`).join('')
-  }
-  return {
-    title,
-    summary,
-    detail: () =>
-      [before, after]
-        .map((data, i) =>
-          data ? `<section><strong>${i ? 'After' : 'Before'}</strong>${value(data, i)}</section>` : '',
-        )
-        .join(''),
-  }
-}
-
-// A display-only graph. Keep the proposed layout and route deleted branches
-// alongside it. A replacement may occupy the old step's exact location.
-function changeGraph([before, after], edits) {
-  if (!before || !after) return after || before
-  const blocks = [...after.blocks]
-  const arrows = [...after.arrows]
-  for (const { kind, action, before: old } of edits) {
-    if (action !== 'removed') continue
-    if (kind === 'arrow') arrows.push(old)
-    if (kind !== 'block') continue
-    const removed = { ...old }
-    const occupied = blocks.filter((b) => Math.abs(b.x - old.x) < W + 18)
-    let row = 0
-    while (occupied.some((b) => Math.abs(b.y - removed.y) < H + 24)) {
-      row = row > 0 ? -row : 1 - row
-      removed.y = old.y + row * (H + 84)
-    }
-    blocks.push(removed)
-  }
-  return { ...after, blocks, arrows }
-}
+const changeKey = (change) => change.kind + ':' + change.id
 
 function comparison(panel, project, proposed, flow, changes, issues) {
   const dialog = panel.closest('dialog')
@@ -373,26 +17,28 @@ function comparison(panel, project, proposed, flow, changes, issues) {
   }
   const keys = [...groups.keys()].sort((a, b) => Number(a === null) - Number(b === null))
   const all = [...keys, ...new Set([...defs[0].keys(), ...defs[1].keys()].filter((k) => !groups.has(k)))]
-  const changedFlows = new Set(keys)
   const flowNumbers = new Map(all.map((id, n) => [id, n]))
   const select = $('#review-flow'),
     drawer = $('#review-drawer'),
     toggle = $('#show-changes')
   const tabs = [...panel.querySelectorAll('#compare button')]
-  const viewport = $('#review-viewport')
+  const layouts = [...panel.querySelectorAll('#review-layout button')]
+  const stage = $('#review-stage')
+  const panes = [$('#review-viewport'), $('#review-after')]
+  const scenes = new Map()
+  // Disclosure choices last for this review only and apply to both panes.
+  const expansions = new Map()
   const expand = $('#full-preview'),
     heading = dialog.querySelector('.heading')
   const actions = $('#review-actions')
   const stack = []
   let fid = keys.includes(flow.id) ? flow.id : keys[0],
     version = 'changes',
-    selected,
+    layout = 'selected',
+    index = 0,
     full = false
-  let centers = new Map(),
-    pair,
-    list,
-    displayed
-  const cam = camera(inspect)
+  let pair, list
+  const cam = camera(panes, inspect, selectedPoints)
   const label = (id) =>
     id === null ? 'Project settings' : (versions[version].get(id) || versions.changes.get(id)).name
   const option = (id) => `<option value="${flowNumbers.get(id)}">${esc(label(id))}</option>`
@@ -406,7 +52,7 @@ function comparison(panel, project, proposed, flow, changes, issues) {
         : '')
     select.value = String(flowNumbers.get(fid))
   }
-  const controls = $('#review-tools')
+  const controls = $('#review-options')
   function fullscreen(next) {
     full = next
     panel.classList.toggle('full-preview', full)
@@ -421,7 +67,7 @@ function comparison(panel, project, proposed, flow, changes, issues) {
     expand.title = full ? 'Exit full preview (Esc)' : 'Enter full preview'
     expand.setAttribute('aria-label', expand.title)
     expand.setAttribute('aria-pressed', String(full))
-    if (full) viewport.focus({ preventScroll: true })
+    if (full) (stage.hidden ? select : panes[0]).focus({ preventScroll: true })
   }
   fullscreen(false)
   expand.onclick = () => {
@@ -437,82 +83,120 @@ function comparison(panel, project, proposed, flow, changes, issues) {
   dialog.addEventListener('cancel', cancelPreview)
   function dispose() {
     cam.dispose()
+    for (const pane of panes) pane.replaceChildren()
     expand.remove()
     dialog.removeEventListener('cancel', cancelPreview)
     dialog.removeEventListener('close', dispose)
     heading.hidden = false
   }
   dialog.addEventListener('close', dispose)
-  function showDrawer(open) {
+  function showDrawer(open, section = 'list') {
     drawer.hidden = !open
-    toggle.setAttribute('aria-expanded', String(open))
-    if (!open) {
-      selected = null
-      collapse()
-      mark()
-    }
+    toggle.setAttribute('aria-expanded', String(open && section === 'list'))
+    for (const name of ['list', 'info', 'issues']) $('#review-' + name).hidden = name !== section
+    mark()
   }
-  function collapse() {
-    const opened = $('#review-list button[aria-expanded=true]')
-    if (opened) {
-      opened.setAttribute('aria-expanded', 'false')
-      opened.nextElementSibling.hidden = true
-    }
+  function mark(key = version === 'changes' && list[index] && changeKey(list[index])) {
+    for (const el of stage.querySelectorAll('[data-key]'))
+      el.classList.toggle('focused', el.dataset.key === key)
   }
-  function mark() {
-    for (const el of viewport.querySelectorAll('[data-key]'))
-      el.classList.toggle('focused', el.dataset.key === selected)
+  function selection() {
+    const change = list[index]
+    const detail = $('#selected-change')
+    detail.hidden = version !== 'changes' || !change
+    if (detail.hidden) return
+    const [title, symbol] = kinds[change.action]
+    const name = $('#change-type')
+    name.className = change.action
+    name.innerHTML = icon(symbol, 16) + esc(title + ' ' + change.kind)
+    $('#change-count').textContent = index + 1 + ' of ' + list.length
+    $('#change-prev').disabled = $('#change-next').disabled = list.length === 1
+    $('#change-columns').innerHTML = changeDetail(change, pair, defs)
+    for (const row of $('#review-list').querySelectorAll('button'))
+      row.setAttribute('aria-current', String(Number(row.dataset.item) === index))
   }
   function renderVersion(reset) {
     const highlight = version === 'changes'
-    const definitions = versions[version]
-    displayed = highlight ? changeGraph(pair, list) : definitions.get(fid)
+    const mode = highlight ? layout : 'plain'
+    const split = mode === 'split'
     panel.dataset.version = version
     for (const button of tabs) {
       const target = button.dataset.version
       button.disabled = !versions[target].has(fid)
       button.setAttribute('aria-pressed', String(target === version))
     }
-    $('#review-legend').hidden = !highlight || !list.length || fid === null
+    for (const button of layouts)
+      button.setAttribute('aria-pressed', String(button.dataset.layout === layout))
+    $('#review-layout').hidden = !highlight
+    $('#review-legend').hidden = !highlight || !list.length
     if (issues.length) $('#review-warnings').hidden = !highlight
-    if (displayed?.blocks.length) {
-      const scene = drawDiagram(
-        displayed,
-        definitions,
-        highlight ? list : [],
-        highlight ? changedFlows : new Set(),
-      )
-      centers = scene.centers
-      const points = list.map((d) => centers.get(d.kind + ':' + d.id)).filter(Boolean)
-      cam.frame(
-        scene.box,
-        reset,
-        points.length ? points : [displayed.blocks.find((b) => !b.kind) || displayed.blocks[0]],
-      )
-    } else {
-      $('.review-map').replaceChildren()
-      $('.review-labels').replaceChildren()
-      $('.review-nodes').replaceChildren()
-      centers = new Map()
+    scenes.clear()
+    if (fid === null) {
+      for (const pane of panes) pane.replaceChildren()
+      return
     }
-    $('#empty-comparison').hidden = !!displayed?.blocks.length || fid === null
+
+    // The two halves use the actual versions. Only a single combined diagram
+    // needs to merge deleted paths into the proposal.
+    $('#review-sides').hidden = panes[1].hidden = !split
+    const expanded = expansions.get(fid)
+    const sources = highlight
+      ? comparisonGraphs(pair, list, defs, mode, expanded)
+      : [versions[version].get(fid)]
+    let box
+    const targets = []
+    for (const [i, pane] of panes.entries()) {
+      pane.replaceChildren()
+      if (pane.hidden) continue
+      const side = split ? (i ? 'after' : 'before') : version
+      const definitions = versions[side]
+      const source = sources[i]
+      pane.dataset.side = side === 'changes' ? 'merged' : side
+      pane.setAttribute(
+        'aria-label',
+        (side === 'changes' ? 'Changes' : side === 'after' ? 'After' : 'Before') +
+          ' diagram. Drag to pan, scroll to zoom, F to fit.',
+      )
+      if (!source?.blocks.length) {
+        const message = source ? 'Empty flow' : i ? 'Flow removed' : 'Flow added'
+        pane.innerHTML = `<p class="empty-comparison">${message}</p>`
+        continue
+      }
+      pane.innerHTML = `<div class="review-world">
+        <svg class="review-map" width="1" height="1" aria-label="Flow connections"></svg>
+        <div class="review-labels"></div><div class="review-nodes"></div>
+      </div>`
+      const scene = drawDiagram(pane, source, highlight ? list : [], {
+        definitions,
+        original: defs[0],
+        expanded,
+        groups,
+        mode,
+      })
+      scenes.set(pane, { source, definitions, centers: scene.centers })
+      if (!box) box = { ...scene.box }
+      else {
+        box.l = Math.min(box.l, scene.box.l)
+        box.t = Math.min(box.t, scene.box.t)
+        box.r = Math.max(box.r, scene.box.r)
+        box.b = Math.max(box.b, scene.box.b)
+      }
+      const points = list.map((d) => scene.centers.get(changeKey(d))).filter(Boolean)
+      targets.push(...(points.length ? points : [scene.first]))
+    }
+    cam.frame(box, reset, targets)
     mark()
   }
-  function navigate(next, remember = false) {
-    if (remember) stack.push({ fid, version, view: cam.snapshot() })
+  function navigate(next, remember = false, selectedIndex = 0) {
+    if (remember) stack.push({ fid, version, layout, index, view: cam.snapshot() })
     fid = next
     $('#review-back').hidden = !stack.length
     pair = defs.map((m) => m.get(fid))
     if (!versions[version].has(fid)) version = 'changes'
     updatePicker()
-    selected = null
+    index = selectedIndex
     list = groups.get(fid) || []
-    const special =
-      version === 'changes' &&
-      (fid === null || (list.length && list.every((d) => d.kind === 'flow' && d.action === 'modified')))
-    $('#review-stage').hidden = fid === null
-    $('#compare').hidden = fid === null
-    toggle.hidden = fid === null
+    stage.hidden = $('#review-strip').hidden = $('#compare').hidden = toggle.hidden = fid === null
     toggle.innerHTML = icon('list-tree') + 'Details <b>' + list.length + '</b>'
     const uses = proposed.flows.flatMap((f) => f.blocks.filter((b) => b.ref === fid).map(() => f.name))
     const shared = $('#review-uses')
@@ -522,59 +206,72 @@ function comparison(panel, project, proposed, flow, changes, issues) {
       .map(([action, [title, symbol]]) => {
         const count = list.filter((d) => d.action === action).length
         return count
-          ? `<button type="button" class="${action}" data-jump="${action}" title="Show ${title.toLowerCase()} items">${icon(symbol, 14)}${count} ${title.toLowerCase()}</button>`
+          ? `<button type="button" class="${action}" data-jump="${action}" title="Show ${title.toLowerCase()} items">${icon(symbol, 14)}${count}<span>${title.toLowerCase()}</span></button>`
           : ''
       })
       .join('')
-    showDrawer(!!special)
     $('#drawer-close').hidden = fid === null
-    $('#review-info').hidden = true
-    $('#review-issues').hidden = true
-    $('#review-list').hidden = false
     $('#review-list').innerHTML = list.length
       ? list
           .map((d, i) => {
             const { title, summary } = describe(d, pair, defs)
-            return `<li class="${d.action}"><button type="button" data-item="${i}" aria-expanded="false">${icon(kinds[d.action][1], 16)}<span>${esc(title)}<small>${esc(summary)}</small></span>${icon('chevron-down', 14)}</button><div class="review-detail" hidden></div></li>`
+            return `<li class="${d.action}"><button type="button" data-item="${i}">${icon(kinds[d.action][1], 16)}<span>${esc(title)}<small>${esc(summary)}</small></span></button></li>`
           })
           .join('')
       : '<li><p>No direct changes in this flow.</p></li>'
-    renderVersion(true)
+    showDrawer(fid === null)
     drawer.scrollTop = 0
-    if (special) choose(0)
+    selection()
+    renderVersion(true)
   }
   function choose(i) {
-    const d = list[i]
-    const row = $('#review-list').children[i]
-    showDrawer(true)
-    $('#review-issues').hidden = $('#review-info').hidden = true
-    $('#review-list').hidden = false
-    collapse()
-    row.firstElementChild.setAttribute('aria-expanded', 'true')
-    row.lastElementChild.hidden = false
-    row.lastElementChild.innerHTML = describe(d, pair, defs).detail()
-    drawer.scrollTop = row.offsetTop - drawer.querySelector('.drawer-title').offsetHeight
-    selected = d.kind + ':' + d.id
+    index = i
+    if (!drawer.hidden) {
+      showDrawer(!$('#review-list').hidden || fid === null)
+      if (!drawer.hidden) {
+        const row = $('#review-list').children[i]
+        const top = drawer.querySelector('.drawer-title').offsetHeight
+        if (
+          row.offsetTop < drawer.scrollTop + top ||
+          row.offsetTop + row.offsetHeight > drawer.scrollTop + drawer.clientHeight
+        )
+          drawer.scrollTop = row.offsetTop - top
+      }
+    }
+    selection()
     mark()
-    cam.focus(centers.get(selected))
+    cam.reveal(selectedPoints())
   }
-  function inspect(key, enter) {
-    if (!key) {
-      showDrawer(false)
+  function pointsFor(key) {
+    return [...scenes.values()].map((s) => s.centers.get(key)).filter(Boolean)
+  }
+  function selectedPoints() {
+    return list[index] ? pointsFor(changeKey(list[index])) : []
+  }
+  function inspect(pane, key, button) {
+    if (!key) return showDrawer(false)
+    const { source, definitions, centers } = scenes.get(pane)
+    const [kind, id] = key.split(':')
+    const item = source[kind === 'block' ? 'blocks' : 'arrows'].find((v) => v.id === id)
+    if (button?.hasAttribute('data-enter') && item.ref) return navigate(item.ref, true)
+    if (button?.classList.contains('disclosure')) {
+      if (!expansions.has(fid)) expansions.set(fid, new Map())
+      const open = button.getAttribute('aria-expanded') !== 'true'
+      expansions.get(fid).set(id, open)
+      renderVersion(false)
+      const control = pane.querySelector(`[data-key="${key}"] .disclosure`)
+      control.focus({ preventScroll: true })
+      cam.reveal(pointsFor(key))
       return
     }
-    const [kind, id] = key.split(':')
-    const f = displayed
-    const item = f[kind === 'block' ? 'blocks' : 'arrows'].find((v) => v.id === id)
-    if (enter && item.ref) return navigate(item.ref, true)
-    const index = list.findIndex((d) => d.kind === kind && d.id === id)
-    if (version === 'changes' && index >= 0) return choose(index)
+    const i = list.findIndex((d) => changeKey(d) === key)
+    if (version === 'changes' && i >= 0) return choose(i)
     const info = $('#review-info')
-    const data = kind === 'block' ? titleOf(item, versions[version]) : item
+    const data = kind === 'block' ? titleOf(item, definitions) : item
     const name = (k) =>
       titleOf(
-        f.blocks.find((b) => b.id === k),
-        versions[version],
+        source.blocks.find((b) => b.id === k),
+        definitions,
       ).name
     info.innerHTML =
       `<strong>${esc(data.name || data.label || name(item.source) + ' → ' + name(item.target))}</strong>
@@ -583,21 +280,29 @@ function comparison(panel, project, proposed, flow, changes, issues) {
         ? '<button type="button" class="border">Open flow ' + icon('arrow-up-right') + '</button>'
         : '')
     if (item.ref) info.querySelector('button').onclick = () => navigate(item.ref, true)
-    collapse()
-    selected = key
-    showDrawer(true)
-    mark()
-    cam.focus(centers.get(key))
-    $('#review-list').hidden = $('#review-issues').hidden = true
-    info.hidden = false
+    showDrawer(true, 'info')
+    mark(key)
+    cam.reveal([centers.get(key)])
   }
+  $('#change-prev').onclick = () => choose((index + list.length - 1) % list.length)
+  $('#change-next').onclick = () => choose((index + 1) % list.length)
   for (const button of tabs) {
     button.onclick = () => {
       if (version === button.dataset.version) return
       version = button.dataset.version
       showDrawer(false)
       updatePicker()
+      selection()
       renderVersion(false)
+    }
+  }
+  for (const button of layouts) {
+    button.onclick = () => {
+      if (layout === button.dataset.layout) return
+      layout = button.dataset.layout
+      if ($('#review-list').hidden) showDrawer(false)
+      renderVersion(false)
+      cam.reveal(selectedPoints())
     }
   }
   select.onchange = () => {
@@ -607,51 +312,32 @@ function comparison(panel, project, proposed, flow, changes, issues) {
   $('#review-back').onclick = () => {
     const last = stack.pop()
     version = last.version
-    navigate(last.fid)
+    layout = last.layout
+    navigate(last.fid, false, last.index)
     cam.restore(last.view)
   }
-  toggle.onclick = () => {
-    const open = drawer.hidden || $('#review-list').hidden
-    showDrawer(open)
-    if (open) {
-      $('#review-info').hidden = $('#review-issues').hidden = true
-      $('#review-list').hidden = false
-    }
-  }
+  toggle.onclick = () => showDrawer(drawer.hidden || $('#review-list').hidden)
   $('#drawer-close').onclick = () => showDrawer(false)
   $('#review-legend').onclick = (e) => {
     const action = e.target.closest('[data-jump]')?.dataset.jump
     if (!action) return
-    const current = list.findIndex((d) => d.kind + ':' + d.id === selected)
-    const next = list.findIndex((d, i) => i > current && d.action === action)
+    const next = list.findIndex((d, i) => i > index && d.action === action)
     choose(next === -1 ? list.findIndex((d) => d.action === action) : next)
   }
   $('#review-list').onclick = (e) => {
     const item = e.target.closest('[data-item]')
-    if (!item) return
-    if (item.getAttribute('aria-expanded') === 'true') {
-      item.setAttribute('aria-expanded', 'false')
-      item.nextElementSibling.hidden = true
-      selected = null
-      collapse()
-      mark()
-    } else choose(Number(item.dataset.item))
+    if (item) choose(Number(item.dataset.item))
   }
   if (issues.length) {
     $('#review-warnings').onclick = () => {
-      if (!$('#review-issues').hidden && !drawer.hidden) {
-        if (fid === null) navigate(fid)
-        else showDrawer(false)
-        return
-      }
-      showDrawer(true)
-      $('#review-list').hidden = $('#review-info').hidden = true
-      $('#review-issues').hidden = false
+      if (!drawer.hidden && !$('#review-issues').hidden) showDrawer(fid === null)
+      else showDrawer(true, 'issues')
     }
   }
   navigate(fid)
   return dispose
 }
+
 const cancel = '<button type="button" data-action="close">Cancel</button>'
 const errorBox = '<p class="batch-error" role="alert" hidden></p>'
 
@@ -933,6 +619,7 @@ export function openReview({ mode, modal, project, flow, prepare, request, apply
         <div class="review-picker">
           ${tool('review-back', 'arrow-left', 'Back to parent')}
           ${icon('workflow', 17)}
+          <span class="review-project">${esc(project.name)}</span>${icon('chevron-right', 14)}
           <select id="review-flow" aria-label="Choose flow"></select>${icon('chevron-down', 15)}
         </div>
         <div id="compare" role="group" aria-label="Compare versions">
@@ -940,23 +627,17 @@ export function openReview({ mode, modal, project, flow, prepare, request, apply
           <button type="button" data-version="changes">Changes</button>
           <button type="button" data-version="after">After</button>
         </div>
-        <button id="show-changes" type="button" aria-controls="review-drawer"></button>
+        <div id="review-options">
+          <button id="show-changes" type="button" aria-controls="review-drawer"></button>
+        </div>
       </div>
       <div id="review-body">
         <div id="review-stage">
-          <div id="review-viewport" tabindex="0" aria-label="Diagram preview. Drag to pan, scroll to zoom, F to fit.">
-            <div class="review-world">
-              <svg class="review-map" width="1" height="1" aria-label="Flow connections"></svg>
-              <div class="review-labels"></div><div class="review-nodes"></div>
-            </div>
-            <p id="empty-comparison" hidden>Empty flow</p>
+          <div id="review-sides" hidden><span>Before</span><span>After</span></div>
+          <div id="review-panes">
+            <div class="review-pane" id="review-viewport" tabindex="0"></div>
+            <div class="review-pane" id="review-after" tabindex="0" hidden></div>
           </div>
-          <div id="review-zoom">
-            ${tool('review-minus', 'minus', 'Zoom out')}
-            <button type="button" title="Reset zoom" id="review-percent">100%</button>
-            ${tool('review-plus', 'plus', 'Zoom in')}<i></i>${tool('review-fit', 'scan', 'Fit all')}
-          </div>
-          <div id="review-legend"></div>
         </div>
         <section id="review-drawer" hidden>
           <div class="drawer-title"><strong>Details</strong>${tool('drawer-close', 'x', 'Close details')}</div>
@@ -964,6 +645,30 @@ export function openReview({ mode, modal, project, flow, prepare, request, apply
           <div id="review-issues" hidden><strong>Design warnings</strong>${issues.map((s) => `<p>${esc(s)}</p>`).join('')}</div>
           <ol id="review-list" class="change-list"></ol>
         </section>
+      </div>
+      <section id="selected-change" aria-label="Selected change" hidden>
+        <div id="change-heading">
+          <strong id="change-type"></strong>
+          <div>
+            ${tool('change-prev', 'chevron-left', 'Previous change')}
+            <span id="change-count" aria-live="polite"></span>
+            ${tool('change-next', 'chevron-right', 'Next change')}
+          </div>
+        </div>
+        <div id="change-columns"></div>
+      </section>
+      <div id="review-strip">
+        <div id="review-zoom">
+          ${tool('review-minus', 'minus', 'Zoom out')}
+          <button type="button" title="Reset zoom" id="review-percent">100%</button>
+          ${tool('review-plus', 'plus', 'Zoom in')}<i></i>${tool('review-fit', 'scan', 'Fit all', 'Fit all')}
+        </div>
+        <div id="review-layout" role="group" aria-label="Comparison layout">
+          <button type="button" data-layout="selected" title="Highlight the selected change">Basic</button>
+          <button type="button" data-layout="inline" title="Show edits on the diagram">Detailed</button>
+          <button type="button" data-layout="split" title="Compare diagrams with linked pan and zoom">Side by side</button>
+        </div>
+        <div id="review-legend"></div>
       </div>`
         : '<p>No changes to apply.</p>') +
       errorBox +

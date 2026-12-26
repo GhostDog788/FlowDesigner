@@ -184,7 +184,9 @@ def run(browser, url):
     card("previewCsv").locator("strong").click()
     expect(q("#inspector")).to_be_visible()
     expect(q(".connection").first).to_contain_text("Show preview")
-    assert q(".connection").first.bounding_box()["y"] < 300
+    connection = q(".connection").first.bounding_box()
+    panel = q("#inspector").bounding_box()
+    assert connection["y"] + connection["height"] < panel["y"] + panel["height"]
     assert (
         card("preview").bounding_box()["x"] + card("preview").bounding_box()["width"]
         <= 970
@@ -196,7 +198,8 @@ def run(browser, url):
     act("openRef")
     expect(q("#trail")).to_contain_text("via Import")
     expect(q("#return")).to_contain_text("Save records")
-    card("check").dblclick()
+    card("check").locator("strong").click()
+    q("#inspector [data-action=edit]").click()
     expect(q("dialog .scope")).to_contain_text("both uses")
     q("#change-op").click()
     press("Escape")
@@ -325,8 +328,8 @@ def run(browser, url):
     press("Escape")
     q(".label[data-edge=c]").dblclick()
     long_label = "If the file is valid and the user may view it"
-    q("dialog input").fill(long_label)
-    q("dialog button[type=submit]").click()
+    q(".inline-editor[name=label]").fill(long_label)
+    press("Enter")
     press("Escape")
     label = q(".label[data-edge=c]")
     expect(label).to_be_visible()
@@ -340,13 +343,13 @@ def run(browser, url):
     press("/")
     q("#search").fill("may view")
     act("findArrow")
-    expect(q("#inspector")).to_contain_text(long_label)
+    expect(q("#inspector [name=label]")).to_have_value(long_label)
     press("Escape")
     q("#canvas").focus()
     # Entry, first connection, Read command, Preview, then choose Import.
     for key in ("ArrowRight",) * 4 + ("ArrowDown", "ArrowRight"):
         press(key)
-    expect(q("#inspector")).to_contain_text("This use · Import")
+    expect(q('.reference-list [aria-current="true"]')).to_have_text("Import")
     expect(q(".connection").first).to_contain_text("Save records")
     press("Shift+F10")
     expect(q("#menu button").first).to_be_focused()
@@ -374,8 +377,8 @@ def run(browser, url):
     ]:
         size(w, h)
         assert (
-            q("#zoom").bounding_box()["x"] + q("#zoom").bounding_box()["width"]
-            < q("#tools").bounding_box()["x"]
+            q("#tools").bounding_box()["x"] + q("#tools").bounding_box()["width"]
+            < q("#zoom").bounding_box()["x"]
         )
     size(390, 844)
     expect(q("#read-path")).to_be_visible()

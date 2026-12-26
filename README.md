@@ -17,7 +17,7 @@ The Python 3.11+ server uses the standard library and listens on the local machi
 
 ## Try the editor
 
-A new database opens **CSV Processor**. Select the lower **Read CSV** block. Properties identifies the **Import** branch and shows **File is valid → Save records**. Select **2 uses** to compare the **Preview** branch. Both placements share the steps inside Read CSV. Each has its own position and outgoing arrows.
+A new database opens **CSV Processor**. Select the lower **Read CSV** block. Details identifies the **Import** branch and shows **File is valid → Save records**. Select **2 uses** to compare the **Preview** branch. Both placements share the steps inside Read CSV. Each has its own position and outgoing arrows.
 
 ### Explore Flight 417
 
@@ -39,30 +39,39 @@ Open the project menu → **Text outline…** to copy a flow or the whole projec
 
 **Recent files** keeps the three most recently opened proposal files for each flow in this browser. Select a saved copy to reuse it. If the file changed on disk, choose it again to update the copy. **Clear list** forgets this flow’s copies and leaves the originals untouched.
 
-The default **Changes** view highlights additions, removals and edits together. **Before** shows the saved diagram and **After** shows the proposal, both without highlights. Try [the example batch](examples/fileguard-review.json) with FileGuard. It adds a failure path to the shared **Audit event** flow.
+In **Changes**, use the switch below the graph to choose a layout. **Basic** opens first and emphasizes one edit. **Detailed** shows old and new names and arrow conditions directly on the graph. **Side by side** places the saved and proposed diagrams next to each other. Panning or zooming either diagram moves both.
+
+Blocks look and expand just as they do on the editor canvas. Open a description in **Side by side** to read both versions. Expanding a block in Review leaves your saved flow unchanged.
+
+The **Before** and **After** details below the graph follow the selected edit across layouts. Use the arrows beside the change count to step through the edits in this flow. The separate **Before** and **After** buttons at the top show each diagram without highlights. Try [the example batch](examples/fileguard-review.json) with FileGuard. It adds a failure path to the shared **Audit event** flow.
 
 Use **Full preview** to explore the diagram without editing it. Drag to pan, scroll or pinch to zoom, and follow the ↗ button into a reusable flow. Click a step, arrow or change count to inspect it. In **Changes**, choose **Details** to see the list of edits for this flow. Press Esc to return to the review before applying.
 
-Choose **View options (…) → Auto layout…** to preview a new arrangement of the current diagram. One Undo reverses the entire browser edit.
+Choose **View options (…) → Auto layout…** to preview tighter spacing in the current diagram. Applying it resets pinned endpoints and saved views for that diagram. One Undo restores the old arrangement.
+
+Saving a project clears any proposal queued with `flow.py propose`. Expanding or collapsing descriptions saves your reading choices, including one save for a bulk change. Browser proposal files and **Recent files** stay available.
 
 Run `python3 flow.py read` to inspect the active project or `python3 flow.py read --file examples/fileguard.flow` to work offline. The [automation guide](docs/automation.md) covers creating projects, editing blocks and arrows, validating, sending proposals, and using the local HTTP API.
 
 ### Read a flow
 
-- A blue frame marks a block. A purple frame and ↗ mark a reusable flow. Click the left chevron to expand a description in place. Each placement expands independently.
-- **Open flow** enters the selected use. The header shows how you got there. The return link shows what follows in the parent. Use Back or Alt + ← to return to the same placement. Opening a definition directly from **Explorer** starts a separate breadcrumb trail.
-- In **Properties**, select a destination to follow it or use the small arrow beside it to inspect the full condition and description. Hover or focus a connection to highlight its route. Press Escape to dismiss the panel.
+- Blue blocks are individual steps. Lavender blocks with ↗ share a reusable flow. Each block fits its name. Click the chevron to read its description or **Expand all** to open every step in this diagram. Close individual descriptions or choose **Collapse all**. Reopening the project restores your choices.
+- A single click on a block or arrow opens **Details**. Use the panel button in the header to hide or show it without losing your selection. Hover highlights a connection, and selecting it keeps the highlight visible while you edit.
+- Use **↗** or **Open flow** to enter the selected use. The header shows how you got there. The return link shows what follows in the parent. Use Back or Alt + ← to return to the same placement. Opening a definition directly from **Explorer** starts a separate breadcrumb trail.
+- In **Details**, select a destination to follow it or use the small arrow beside it to inspect the full condition and description. Hover or focus a connection to highlight its route. Press Escape to dismiss the panel.
 - Press **/** to search block names, descriptions and branch conditions. **Checks** lists unreachable steps, recursive references, missing descriptions and empty or unused flows.
 - Hold Space and drag to pan. Zoom with the wheel or reset to 100% with the percentage button. **Fit all** (F) shows the whole diagram. At low zoom, select a step and choose **Read**. The view menu (…) includes **Previous view**, a minimap and **Read path**.
-- On screens narrower than 600 pixels, populated flows start in **Path**. Follow conditions one step at a time. Tap the current step name to open Properties. Switch to **Canvas** to rearrange blocks. Switching views preserves the saved diagram layout.
-- Toggle **Explorer** in the header. Drag either panel divider to resize it, or use the arrow keys while the divider has focus. Hold Shift for larger steps. Double-click or press Enter to reset. On narrow screens, resize Properties from its top edge. Use the moon or sun in the header to switch themes.
+- On screens narrower than 600 pixels, populated flows start in **Path**. Follow conditions one step at a time. Tap the current step name to open Details. Switch to **Canvas** to rearrange blocks. Switching views preserves the saved diagram layout.
+- Toggle **Explorer** in the header. Drag either panel divider to resize it, or use the arrow keys while the divider has focus. Hold Shift for larger steps. Double-click or press Enter to reset. On narrow screens, resize Details from its top edge. Use the moon or sun in the header to switch themes.
 
 ### Build and edit
 
+- Edit a name, description or arrow condition in **Details**. You can also double-click a block name, an expanded description or an arrow label on the graph. Double-click a bare line to add a condition. Removing the text keeps the connection.
+- Press Enter or leave the field to save. Shift + Enter adds a line to a description. Escape cancels. Each saved edit takes one Undo. Renaming a shared flow updates all its uses. Expanding a block affects only that placement.
 - Choose **Add block** or double-click empty space. Use **Change** beside the operation to browse the 24 choices. Hover over a choice or use the arrow keys for an explanation.
 - Entry connects to the first step automatically. Select Entry and **Choose first block** to change it. Move Entry or End to fix its position.
 - Drag a connection point onto a block, or choose **Connect** and click two blocks. In **Add arrow**, the condition and description are optional. Cancel or Escape discards the draft. Connecting Entry changes the first step immediately.
-- A step without an outgoing arrow connects to End automatically. Before adding a different branch, choose **Keep this exit** in Properties if both paths should remain. Giving the exit a condition or description also keeps it.
+- A dashed arrow connects a step with no outgoing arrows to End automatically. Before adding a different branch, choose **Keep this exit** in Details if both paths should remain. Giving the exit a condition or description also keeps it.
 - **Use flow** inserts a reference. The plus beside **Reusable flows** in Explorer creates a standalone definition. Select a regular block and choose **More actions → Convert to flow** to reuse it.
 - Editing a shared definition changes all its uses. To change Import alone, select its Read CSV placement and choose **More actions → Make this use independent…**. This copies the nested definitions too.
 - Shift-click blocks or drag a box around them. Drag a selected block, the shaded space between blocks or the **Move** handle to move them together. Press Escape during the drag to cancel. One Undo restores the whole group.
@@ -70,7 +79,7 @@ Run `python3 flow.py read` to inspect the active project or `python3 flow.py rea
 
 ### Work without dragging
 
-Focus the canvas and use ← or → to move between blocks and connections. Use ↑ or ↓ to cycle through outgoing choices. Enter opens a reference or edits a regular block or arrow. Press Shift + F10 for the selection menu. **Connect to…** opens a searchable destination list. Press **C** then Enter to choose endpoints from the keyboard.
+Focus the canvas and use ← or → to move between blocks and connections. Use ↑ or ↓ to cycle through outgoing choices. Enter opens a reference or edits a regular block or arrow. Press F2 to edit the selected name or condition. Press Shift + F10 for the selection menu. **Connect to…** opens a searchable destination list. Press **C** then Enter to choose endpoints from the keyboard.
 
 Use Shift + Enter on steps in Explorer to select several. On the canvas, use Shift + arrow keys to move the selection or Enter to extract several selected steps. For a group, click **Move** and then click where the center of the selection should go. For a single block, choose **More actions → Move…**. Open **Keyboard shortcuts** from the view menu or press **?** to review or disable single-key shortcuts.
 
@@ -121,10 +130,12 @@ The optional browser regression test uses Chromium through Playwright. Install t
 
 Run `uv run --with playwright python -m tests.reading` for branch navigation, keyboard editing, responsive layouts, draft recovery and a 30-step diagram with a library of 200 additional definitions. For Firefox, install it with `uv run --with playwright python -m playwright install firefox` and run `uv run --with playwright python -m tests.reading firefox`.
 
+Run `uv run --with playwright python -m tests.inline` and `uv run --with playwright python -m tests.inline firefox` to check block sizing, inline edits, Details, shared names, bulk expansion, Undo and export.
+
 To stress-test the arrow router alone, run `node tests/routing.mjs` with Node.js 22 or later. It checks arrow direction, card clearance, parallel paths, loops, narrow gaps and obstacle changes during a drag. The application itself does not require Node.js.
 
-Run `uv run --with playwright python -m tests.review` and `uv run --with playwright python -m tests.review firefox` to exercise review, cancellation, applying a batch, undo, stale revisions, phone sizing and automatic layout of both bundled projects. The standard unit suite also exercises offline files, the CLI, concurrent writes, randomized graphs and a 3,000-step cycle.
+Run `uv run --with playwright python -m tests.review` and `uv run --with playwright python -m tests.review firefox` to exercise review, cancellation, applying a batch, undo, stale revisions, phone sizing and automatic layout of both bundled projects. Run `uv run --with playwright python -m tests.comparison` to check the three comparison layouts, selection across views, linked navigation and the tile grid. The standard unit suite also exercises offline files, the CLI, concurrent writes, randomized graphs and a 3,000-step cycle.
 
 ## Bundled assets
 
-[Inter license](web/Inter-LICENSE) · [Lucide license](web/Lucide-LICENSE)
+[Inter license](web/Inter-LICENSE) · [Roboto license](web/Roboto-LICENSE) · [Lucide license](web/Lucide-LICENSE)

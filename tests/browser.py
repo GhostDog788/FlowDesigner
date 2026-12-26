@@ -89,14 +89,14 @@ def run(temp, pw):
         # FD-013. Only Entry offers a command for choosing the first step.
         for key in ("preview", "previewCsv"):
             card(key).click()
-            expect(q("#selection [data-action=entry]")).to_have_count(0)
-            expect(q("#selection [data-action=start]")).to_have_attribute(
+            expect(q("#inspector [data-action=entry]")).to_have_count(0)
+            expect(q("#inspector [data-action=start]")).to_have_attribute(
                 "title", "Draw arrow from here"
             )
             page.keyboard.press("Escape")
             expect(q("#inspector")).to_be_hidden()
         entry.click()
-        q("#selection").get_by_role("button", name="Choose first block").click()
+        q("#inspector").get_by_role("button", name="Choose first block").click()
         card("importCsv").click()
         saved()
         check_terminals(get()["flows"][0], "importCsv", ["preview", "save"])
@@ -142,7 +142,8 @@ def run(temp, pw):
         check_terminals(get()["flows"][0], "read", ["preview", "save"])
         expect(card("read").get_by_role("img", name="Repeat")).to_be_visible()
         expect(card("previewCsv").get_by_role("img", name="Disk file")).to_be_visible()
-        card("read").dblclick()
+        card("read").locator("strong").click()
+        q("#inspector [data-action=edit]").click()
         q("#change-op").click()
         expect(q("dialog").get_by_role("radio", name="Repeat")).to_be_checked()
         q("dialog").get_by_role("radio", name="Command line").check()
@@ -152,16 +153,16 @@ def run(temp, pw):
         saved()
         print("FD-009 legacy project, first step and multiple exits passed")
 
-        # FD-010. Type stays in the frame. The glyph describes the operation.
-        def frame_color(key):
-            return card(key).evaluate("el => getComputedStyle(el).borderTopColor")
+        # FD-010. The fill indicates the type. The glyph describes the operation.
+        def block_color(key):
+            return card(key).evaluate("el => getComputedStyle(el).backgroundColor")
 
         def check_cards():
             expect(card("preview")).to_have_text("Show preview")
             expect(card("previewCsv")).to_have_text("Read CSV")
-            assert card("preview").evaluate("el => el.offsetHeight") == 68
-            assert frame_color("preview") == frame_color("save")
-            assert frame_color("preview") != frame_color("previewCsv")
+            assert card("preview").evaluate("el => el.offsetHeight") == 40
+            assert block_color("preview") == block_color("save")
+            assert block_color("preview") != block_color("previewCsv")
             for key, category in [
                 ("preview", "Display"),
                 ("save", "App storage"),
@@ -191,11 +192,11 @@ def run(temp, pw):
         page.reload(wait_until="networkidle")
         expect(theme).to_have_attribute("aria-pressed", "true")
         check_cards()
-        color = frame_color("read")
+        color = block_color("read")
         original = get()
         card("read").locator("strong").click()
         expect(q("#inspector")).to_contain_text("Command line")
-        assert frame_color("read") == color
+        assert block_color("read") == color
         click("edit")
         # FD-012. Every offered operation has one distinct drawing, name and hint.
         expect(q("#picker")).to_be_hidden()
@@ -232,10 +233,11 @@ def run(temp, pw):
         saved()
         page.reload(wait_until="networkidle")
         expect(card("read").get_by_role("img", name="Disk file")).to_be_visible()
-        assert frame_color("read") == color
+        assert block_color("read") == color
         changed = get()
         assert original["flows"][0]["arrows"] == changed["flows"][0]["arrows"]
-        card("read").dblclick()
+        card("read").locator("strong").click()
+        q("#inspector [data-action=edit]").click()
         q("#change-op").click()
         q("dialog").get_by_role("radio", name="Command line").check()
         submit()
@@ -379,18 +381,17 @@ def run(temp, pw):
         expect(inspector).to_be_hidden()
         card("previewCsv").locator("strong").click()
         expect(inspector).to_be_visible()
-        expect(inspector.locator(".full-description")).to_have_text(
+        expect(inspector.locator(".full-description")).to_have_value(
             description("previewCsv").inner_text()
         )
         expect(inspector).to_contain_text("2 uses")
         q('.label[data-edge="c"]').click()
-        expect(inspector).to_contain_text("File is valid")
+        expect(inspector.locator("[name=label]")).to_have_value("File is valid")
         expect(inspector).to_contain_text("Show preview")
-        inspector.locator("[data-action=edit]").click()
         note = "All columns present.\nContinue to preview."
-        fill("description", note)
-        submit()
-        expect(inspector.locator(".full-description")).to_have_text(note)
+        inspector.locator("[name=description]").fill(note)
+        page.keyboard.press("Enter")
+        expect(inspector.locator(".full-description")).to_have_value(note)
         click("closeInspector")
         expect(inspector).to_be_hidden()
         toggle("preview")
@@ -401,7 +402,7 @@ def run(temp, pw):
         expect(description("previewCsv")).to_be_visible()
         expect(description("preview")).to_be_hidden()
         q('.label[data-edge="c"]').click()
-        expect(inspector.locator(".full-description")).to_have_text(note)
+        expect(inspector.locator(".full-description")).to_have_value(note)
         page.keyboard.press("Escape")
         toggle("previewCsv")
         saved()
@@ -472,7 +473,7 @@ def run(temp, pw):
         saved()
         click("back")
         assert card("read").bounding_box() == pos
-        card("importCsv").dblclick()
+        card("importCsv").locator("[data-action=inside]").click()
         expect(steps).to_have_count(4)
         expect(steps.last).to_contain_text("Validate 😀")
         saved()
@@ -540,7 +541,7 @@ def run(temp, pw):
         expect(text).to_contain_text("<markup> & symbols.")
         assert text.evaluate("el => el.scrollHeight > el.clientHeight")
         upper.locator("strong").click()
-        expect(inspector.locator(".full-description")).to_have_text(
+        expect(inspector.locator(".full-description")).to_have_value(
             before[1]["description"]
         )
         page.keyboard.press("Escape")
@@ -563,17 +564,18 @@ def run(temp, pw):
         click("redo")
         click("insert")
         click("reference")
+        steps.last.locator("strong").click()
         click("more")
         click("copy")
         submit()
         saved()
         assert len(get()["flows"]) == 3
         print("arrow port, extract, undo, redo, shared copy passed")
-        steps.last.dblclick()
+        steps.last.locator("[data-action=inside]").click()
         steps.last.click()
         click("more")
         click("convert")
-        click("inside")
+        steps.last.locator("[data-action=inside]").click()
         saved()
         expect(q("#empty")).to_be_visible()
         click("back")

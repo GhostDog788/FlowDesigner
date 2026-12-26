@@ -1,5 +1,5 @@
 export const id = () => crypto.randomUUID()
-// Pick the operation by its main result. The frame independently conveys block type.
+// Pick the operation by its main result. The fill independently conveys block type.
 export const operationGroups = {
   Interaction: {
     user: ['User input', 'Ask the user for a value, choice or confirmation.'],
@@ -72,6 +72,10 @@ export const terminals = {
 
 export const firstArrow = (flow) => flow.arrows.find((a) => a.source === flow.entry)
 
+// Nominal edge-to-edge and row-center spacing, in sync with flow_layout.py.
+export const COLUMN_GAP = 100
+export const ROW_PITCH = 184
+
 // Older flows store the first step directly in entry. Keep that choice as the
 // destination of the new Entry arrow, including when extracting a subflow.
 export function syncTerminals(flow) {
@@ -109,8 +113,9 @@ export function positionTerminals(flow, blocks = flow.blocks) {
   const start = firstArrow(flow)
   const exits = flow.arrows.filter((a) => a.target === end.id)
   const sources = new Set(exits.map((a) => a.source))
-  // Leave enough space for the full width of a label and the arrowhead.
-  const gap = (labeled) => (labeled ? 360 : 244)
+  // Keep the distance independent of a step's title. Even a 240 px open
+  // block leaves 47 px of wire to Entry. See boundaries() in flow_layout.py.
+  const gap = (labeled) => (labeled ? 360 : 205)
   let left = Infinity,
     right = -Infinity,
     top = Infinity,

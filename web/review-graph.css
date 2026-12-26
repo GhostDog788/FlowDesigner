@@ -1,0 +1,186 @@
+.review-world,
+.review-map,
+.review-labels,
+.review-nodes {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
+.review-map {
+  overflow: visible;
+  width: 1px;
+  height: 1px;
+}
+.review-map g {
+  cursor: pointer;
+  outline: 0;
+}
+.review-map g path {
+  fill: none;
+  stroke: var(--change, var(--wire));
+  stroke-width: 2.8;
+  vector-effect: non-scaling-stroke;
+}
+.review-map .plain .review-line {
+  stroke-width: 1.65;
+}
+.review-map .removed .review-line {
+  stroke-dasharray: 7 4;
+}
+.review-map g.auto:not(.removed) .review-line {
+  stroke-dasharray: 5 5;
+}
+.review-map g .review-hit {
+  stroke-width: 19;
+  stroke: transparent;
+}
+.review-map g:is(:hover, :focus-visible, .focused) .review-hit {
+  stroke: var(--change, var(--track));
+  stroke-width: 11;
+  opacity: 0.18;
+}
+.review-label {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: max-content;
+  max-width: 156px;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.review-label:hover {
+  box-shadow: 0 0 0 2px var(--change, var(--wire));
+}
+/* Block shapes and content use the editor's .node rules. Change indicators
+   stay outside the block so its type, sizing and controls never change. */
+.review-card,
+.review-card .node-title strong {
+  cursor: pointer;
+}
+.review-card:is(.modified, .added, .removed) {
+  outline: 1.5px solid var(--change);
+  outline-offset: 2px;
+}
+.review-card:is(.modified, .added, .removed):hover {
+  outline-width: 2px;
+}
+.review-card:is(.focused, :focus-within) {
+  outline: 2px solid var(--change, var(--track));
+  outline-offset: 3px;
+  z-index: 2;
+}
+.review-card .review-mark {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 21px;
+  height: 21px;
+  top: -16px;
+  right: -5px;
+  color: var(--surface);
+  background: var(--change);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.5px var(--canvas);
+  pointer-events: none;
+}
+.review-mark svg {
+  stroke-width: 2.6;
+}
+.review-note-tag {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  padding: 0 6px;
+  gap: 5px;
+  height: 22px;
+  width: max-content;
+  max-width: 240px;
+  border-radius: 4px;
+  font:
+    550 12px Inter,
+    sans-serif;
+  white-space: nowrap;
+  color: var(--violet);
+  background: var(--tint);
+}
+.review-note-tag.review-summary {
+  color: var(--text);
+  background: var(--badge);
+}
+.review-note-tag.review-old {
+  font-size: 13px;
+}
+.review-note-tag.review-old span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.review-pane[data-mode='split'] .review-label.removed {
+  text-decoration: line-through;
+}
+
+.review-pane[data-mode] .review-label {
+  background: var(--canvas);
+  color: var(--text);
+  border-radius: 3px;
+  padding: 3px 5px;
+  font:
+    490 14px/1.2 Roboto,
+    Inter,
+    sans-serif;
+}
+.review-pane[data-mode] .review-label:not(.plain) {
+  color: var(--change);
+  font-weight: 560;
+  background: color-mix(in srgb, var(--change) 10%, var(--canvas));
+}
+.review-pane[data-mode] .review-label > svg {
+  display: inline-block;
+  margin-right: 3px;
+  vertical-align: -2px;
+  stroke-width: 2.3;
+}
+.review-pane[data-mode] .review-label:is(:focus-visible, .focused) {
+  outline: 2px solid var(--change, var(--track));
+  outline-offset: 2px;
+  box-shadow: none;
+}
+.review-pane[data-mode='inline'] .review-label:has(.review-old) {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  padding: 0;
+  gap: 0;
+  border-radius: 5px;
+  overflow: hidden;
+}
+.review-pane[data-mode='inline'] .review-label:has(.review-old) > span {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  padding: 3px 5px;
+  gap: 4px;
+}
+.review-pane[data-mode='inline'] .review-label:has(.review-old) span span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.review-pane[data-mode='inline'] .review-old {
+  background: color-mix(in srgb, var(--review-remove) 14%, var(--canvas));
+  color: var(--review-remove);
+  font-weight: 510;
+}
+.review-pane[data-mode='inline'] .review-old > span {
+  text-decoration: line-through;
+}
+.review-pane[data-mode='inline'] .review-label .review-new {
+  background: color-mix(in srgb, var(--review-add) 14%, var(--canvas));
+  color: var(--review-add);
+  font-weight: 670;
+}

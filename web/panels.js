@@ -4,12 +4,13 @@ import { $, clamp } from './diagram.js'
 // viewport temporarily constrains them, and use a separate bottom-sheet height.
 export function setupPanels(preferences, save) {
   const main = $('main')
+  const tools = $('#bar')
   const inspector = $('#inspector')
   const compact = matchMedia('(max-width: 1080px)')
   const left = $('#explorer-divider')
   const right = $('#properties-divider')
   const limits = new Map()
-  // The camera occupies the whole area to the right of Explorer. Properties
+  // The camera occupies the whole area to the right of Explorer. Details
   // only clips that area, even if it temporarily limits Explorer's width.
   const frame = { layout, compact }
   // A user choice takes precedence over the initial automatic fold.
@@ -45,7 +46,7 @@ export function setupPanels(preferences, save) {
 
   function layout() {
     const width = main.clientWidth
-    const height = main.clientHeight
+    const height = main.clientHeight - tools.offsetHeight
     // Selection visibility uses the settled size during panel transitions.
     frame.visibleWidth = width
     frame.visibleHeight = height
@@ -153,7 +154,9 @@ export function setupPanels(preferences, save) {
   bind(left, 1)
   bind(right, -1)
   layout()
-  new ResizeObserver(layout).observe(main)
+  const resize = new ResizeObserver(layout)
+  resize.observe(main)
+  resize.observe(tools)
   compact.addEventListener('change', layout)
   return frame
 }

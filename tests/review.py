@@ -59,6 +59,25 @@ def exercise(browser, url):
         expect(q("#review-viewport")).to_be_visible()
         expect(q("#review-drawer")).to_be_hidden()
 
+    def check_block_colors():
+        # The selected step keeps its native type color. Split diagrams
+        # preserve that palette for every step, including shared references.
+        def matches_canvas(key):
+            card = q(f'#review-viewport .review-card[data-key="block:{key}"]')
+            original = q(f'#nodes [data-block="{key}"]')
+            for prop in ("background-color", "color"):
+                color = original.evaluate(
+                    "(el, p) => getComputedStyle(el).getPropertyValue(p)", prop
+                )
+                expect(card).to_have_css(prop, color)
+
+        matches_canvas("events")
+        expect(q('.review-card.modified[data-key="block:events"] b')).to_be_visible()
+        q('#review-layout [data-layout="split"]').click()
+        matches_canvas("events")
+        matches_canvas("open")
+        q('#review-layout [data-layout="selected"]').click()
+
     def drop(*names):
         q("#choose-edits").evaluate(
             """(button, names) => {
@@ -171,11 +190,13 @@ def exercise(browser, url):
     assert q("dialog").bounding_box()["width"] == 1366
     assert q("dialog").bounding_box()["height"] == 820
     expect(q(".review-label.added").first).to_be_visible()
-    q(".review-card.modified button").first.click()
-    expect(q("#review-drawer")).to_be_visible()
-    expect(q(".review-detail:visible")).to_contain_text("Count loss")
-    expect(q(".review-detail:visible")).to_contain_text("Count drops")
+    q(".review-card.modified .node-title strong").first.click()
+    expect(q("#review-drawer")).to_be_hidden()
+    expect(q("#selected-change")).to_be_visible()
+    expect(q("#change-columns:visible")).to_contain_text("Count loss")
+    expect(q("#change-columns:visible")).to_contain_text("Count drops")
     expect(q(".review-card.focused")).to_have_count(1)
+    q("#show-changes").click()
     q(".change-list .removed button").click()
     expect(diffs).to_have_attribute("aria-pressed", "true")
     expect(q(".review-map .removed.focused")).to_have_count(1)
@@ -191,18 +212,25 @@ def exercise(browser, url):
     expect(
         q('.review-label.focused[data-key="arrow:publish-failed"]').first
     ).to_be_visible()
-    q("#drawer-close").click()
+    expect(q("#review-drawer")).to_be_hidden()
 
     def transform():
-        return q(".review-world").evaluate("el=>el.style.transform")
+        # Hide/show the comparison panel while retaining the graph's
+        # center and zoom relative to the resized viewport.
+        return q(".review-world").evaluate("""el => {
+            const m = new DOMMatrix(getComputedStyle(el).transform)
+            const p = el.parentElement
+            return [m.a, m.e - p.clientWidth / 2, m.f - p.clientHeight / 2]
+        }""")
 
     q("#review-fit").click()
     fitted = transform()
     page.mouse.move(300, 240)
     page.mouse.wheel(0, -250)
     page.wait_for_function(
-        "prior => document.querySelector('.review-world').style.transform!==prior",
-        arg=fitted,
+        """prior => new DOMMatrix(getComputedStyle(
+            document.querySelector('.review-world')).transform).a !== prior""",
+        arg=fitted[0],
     )
     zoomed = transform()
     page.mouse.down()
@@ -241,7 +269,7 @@ def exercise(browser, url):
         q("#review textarea").fill(json.dumps(updates))
         q("#review .primary").click()
         if updates[0]["op"] == "rename_project":
-            expect(q(".review-detail")).to_contain_text("Different project name")
+            expect(q("#change-columns")).to_contain_text("Different project name")
         elif updates[0]["op"] == "add_flow":
             expect(q(".review-card.added")).to_have_count(2)
             expect(q("#compare button").first).to_be_disabled()
@@ -300,6 +328,25 @@ def exercise(browser, url):
     assert "proposal" not in requests and "preview" not in requests
     run_preview()
     expect(q(".review-note")).to_contain_text("12 flows affected")
+    check_block_colors()
+    # Both reference buttons keep the same background at rest.
+    nested = q('.review-card[data-key="block:open"]')
+    plain = q('.review-card[data-key="block:update"]')
+    expect(nested.locator("b")).to_be_visible()
+    expect(plain.locator("b")).to_have_count(0)
+    expect(nested.locator("[data-enter]")).to_have_accessible_name(
+        "Open Inspect open · Changes inside"
+    )
+    for card in (nested, plain):
+        expect(card.locator("[data-enter]")).to_have_css(
+            "background-color", "rgba(0, 0, 0, 0)"
+        )
+    nested.locator("[data-enter]").click()
+    expect(q("#review-flow option:checked")).to_have_text("Inspect open")
+    q("#review-back").click()
+    version("after")
+    expect(nested.locator("b")).to_have_count(0)
+    version("changes")
     q("#edit-batch").click()
     expect(q("#proposal-source")).to_have_text("fileguard-policy-13.json")
     expect(q("#review textarea")).to_be_visible()
@@ -376,8 +423,8 @@ def exercise(browser, url):
     version("changes")
     expect(q(".review-label.modified")).to_have_text("Timeout")
     q(".review-label.modified").click()
-    expect(q(".review-detail:visible")).to_contain_text("No reply")
-    expect(q(".review-detail:visible")).to_contain_text("Timeout")
+    expect(q("#change-columns:visible")).to_contain_text("No reply")
+    expect(q("#change-columns:visible")).to_contain_text("Timeout")
     version("after")
     expect(q('.review-label[data-key="arrow:e6"]')).to_have_text("Timeout")
     close()
@@ -448,6 +495,7 @@ def exercise(browser, url):
     )
     expect(q('.proposal-actions [data-action="close"]')).to_be_visible()
     run_preview()
+    check_block_colors()
     check_width()
     q("#full-preview").click()
     check_width()
@@ -456,7 +504,7 @@ def exercise(browser, url):
     q("#show-changes").click()
     q(".change-list .removed button").first.click()
     expect(diffs).to_have_attribute("aria-pressed", "true")
-    expect(q(".review-detail:visible")).to_contain_text("Before")
+    expect(q("#change-columns:visible")).to_contain_text("Before")
     check_width()
     q("#full-preview").click()
     q("#edit-batch").click()
@@ -476,7 +524,7 @@ def exercise(browser, url):
     # History follows project and definition IDs across revisions and reloads.
     page.set_viewport_size({"width": 1366, "height": 820})
     page.reload(wait_until="networkidle")
-    q('[data-block="open"]').dblclick()
+    q('[data-block="open"] [data-action="inside"]').click()
     expect(q("#trail")).to_contain_text("Inspect open")
     project_menu("review")
     drop("child.json")
@@ -492,7 +540,7 @@ def exercise(browser, url):
     q("#clear-recent").click()
     expect(q("#recent-proposals")).to_be_hidden()
     close()
-    q('[data-block="open"]').dblclick()
+    q('[data-block="open"] [data-action="inside"]').click()
     project_menu("review")
     expect(recents).to_have_text(["child.json"])
     close()
@@ -548,18 +596,28 @@ def check_examples(browser, url):
             expect(page.locator(".label")).to_have_count(
                 sum(bool(a["label"]) for a in flow["arrows"])
             )
-            faults = page.evaluate("""() => {
-                const nodes = [...document.querySelectorAll('.node')].map(n=>n.getBoundingClientRect())
-                const overlaps=nodes.filter((a,i)=>nodes.slice(i+1).some(
-                    b => a.left<b.right && b.left<a.right && a.top<b.bottom && b.top<a.bottom))
-                const hidden=[...document.querySelectorAll('.label')]
-                    .filter(el=>el.hidden || el.textContent==='…' || el.scrollHeight>el.clientHeight+1)
-                return [...overlaps,...hidden.map(el=>el.title)]
-            }""")
-            assert not faults, (name, flow["id"], faults)
+            for expanded in (False, True):
+                toggle = "expandAll" if expanded else "collapseAll"
+                control = page.locator(f"[data-action={toggle}]")
+                if control.is_enabled():
+                    control.click()
+                    page.wait_for_function(
+                        "async () => !(await import('/app.js')).hasUnsavedChanges()"
+                    )
+                faults = page.evaluate("""() => {
+                    const nodes = [...document.querySelectorAll('.node')].map(n=>n.getBoundingClientRect())
+                    const overlaps=nodes.filter((a,i)=>nodes.slice(i+1).some(
+                        b => a.left<b.right && b.left<a.right && a.top<b.bottom && b.top<a.bottom))
+                    const hidden=[...document.querySelectorAll('.label')]
+                        .filter(el=>el.hidden || el.textContent==='…' || el.scrollHeight>el.clientHeight+1)
+                    return [...overlaps,...hidden.map(el=>el.title)]
+                }""")
+                assert not faults, (name, flow["id"], expanded, faults)
             count += 1
     assert not errors, errors
-    print(f"{count} automatic layouts passed card and label checks")
+    print(
+        f"{count} automatic layouts passed collapsed and expanded card and label checks"
+    )
     page.close()
 
 
